@@ -1,0 +1,14 @@
+{
+  "name": "slapjam-kit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency 720x1280 portrait HTML5 game kit, with the complete flagship game Solstice Drift.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test test/*.test.js",
+    "bundle": "node scripts/bundle.mjs",
+    "pack": "node scripts/pack-itch.mjs"
+  }
+}
