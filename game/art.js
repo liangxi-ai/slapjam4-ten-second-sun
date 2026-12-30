@@ -1,8 +1,8 @@
-// All drawing for Solstice Drift: sky, far architecture, stone, brass, glass.
+// All drawing for Ten Second Sun: sky, sundial, architecture, stone, brass, glass.
 // Detailed pieces are painted once into sprites; only cheap shapes are drawn
 // live. Colours come from theme.js.
 
-import { COLOR, STONE, SKIES, SURGE_SKY, SKY_SPAN } from './theme.js';
+import { COLOR, STONE, SKIES, SURGE_SKY } from './theme.js';
 import { makeRng, ARCH, MIRROR } from './sim.js';
 import { clamp, lerp, smooth } from '../engine/fx.js';
 
@@ -27,7 +27,7 @@ export const tint = (hex, a) => css(rgb(hex), a);
 const PARSED = SKIES.map(parseSky);
 const PARSED_SURGE = parseSky(SURGE_SKY);
 function parseSky(s) {
-  return { stops: s.stops.map(rgb), haze: rgb(s.haze), veil: rgb(s.veil), ridge: rgb(s.ridge), sun: rgb(s.sun), night: s.night };
+  return { stops: s.stops.map(rgb), haze: rgb(s.haze), veil: rgb(s.veil), ridge: rgb(s.ridge), sun: rgb(s.sun), brass: rgb(s.brass), arc: rgb(s.arc), night: s.night, eclipse: s.eclipse };
 }
 function mixSky(a, b, t) {
   return {
@@ -36,20 +36,21 @@ function mixSky(a, b, t) {
     veil: mixRgb(a.veil, b.veil, t),
     ridge: mixRgb(a.ridge, b.ridge, t),
     sun: mixRgb(a.sun, b.sun, t),
+    brass: mixRgb(a.brass, b.brass, t),
+    arc: mixRgb(a.arc, b.arc, t),
     night: lerp(a.night, b.night, t),
+    eclipse: lerp(a.eclipse, b.eclipse, t),
   };
 }
-// Aerial perspective. Passing through the veil colour keeps peach-to-teal
+// Aerial perspective. Passing through the veil colour keeps far-to-near
 // blends luminous instead of letting them cancel out to grey.
 const distance = (sky, d) => (d < 0.5 ? mixRgb(sky.haze, sky.veil, d * 2) : mixRgb(sky.veil, sky.ridge, d * 2 - 1));
 
-export function skyAt(climb, surge) {
-  const f = Math.max(0, climb) / SKY_SPAN;
-  const i = Math.floor(f);
-  // Hold each sky for a while, then cross-fade.
-  const t = smooth((f - i - 0.45) / 0.55);
-  const base = mixSky(PARSED[i % PARSED.length], PARSED[(i + 1) % PARSED.length], t);
-  return surge > 0.003 ? mixSky(base, PARSED_SURGE, surge * 0.92) : base;
+// `epoch` counts skies from 0; fractions cross-fade towards the next one.
+export function skyAt(epoch, surge) {
+  const i = Math.floor(epoch);
+  const base = mixSky(PARSED[i % PARSED.length], PARSED[(i + 1) % PARSED.length], smooth(epoch - i));
+  return surge > 0.003 ? mixSky(base, PARSED_SURGE, surge * 0.9) : base;
 }
 
 // ---- Sprites --------------------------------------------------------------
@@ -161,8 +162,8 @@ function dome(c, x, y, r, m) {
 
 function cypress(c, x, y, h) {
   const g = c.createLinearGradient(x - h * 0.16, 0, x + h * 0.16, 0);
-  g.addColorStop(0, '#7dbdb3');
-  g.addColorStop(1, '#357680');
+  g.addColorStop(0, '#8fae8c');
+  g.addColorStop(1, '#3f625a');
   c.fillStyle = g;
   c.beginPath();
   c.moveTo(x, y - h);
@@ -293,50 +294,78 @@ function paintArch(c, m, lit) {
 }
 
 function paintBell(c, lit) {
-  // Floating keystone and cord.
-  c.strokeStyle = COLOR.goldDeep;
-  c.lineWidth = 2;
+  // Alabaster keystone with a brass yoke wheel; the bell hangs from its axle.
+  c.strokeStyle = COLOR.bronze;
+  c.lineWidth = 2.4;
   c.beginPath();
-  c.moveTo(0, -78);
+  c.moveTo(0, -80);
   c.lineTo(0, -38);
   c.stroke();
-  isoBox(c, 0, -92, 28, 28, 11, STONE[0]);
-  const g = c.createLinearGradient(-34, 0, 36, 0);
-  g.addColorStop(0, lit ? '#f8dc98' : '#dcae5f');
-  g.addColorStop(0.28, '#fff4cf');
-  g.addColorStop(0.5, lit ? '#ffdf94' : '#ecc477');
-  g.addColorStop(1, lit ? '#dda250' : '#a87432');
+  isoBox(c, 0, -94, 30, 30, 10, STONE[0]);
+  c.strokeStyle = COLOR.goldDeep;
+  c.lineWidth = 2.6;
+  c.beginPath();
+  c.arc(0, -61, 9, 0, TAU);
+  c.stroke();
+  c.lineWidth = 1.1;
+  c.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI) / 3 + 0.3;
+    c.moveTo(Math.cos(a) * 9, -61 + Math.sin(a) * 9);
+    c.lineTo(-Math.cos(a) * 9, -61 - Math.sin(a) * 9);
+  }
+  c.stroke();
+
+  const g = c.createLinearGradient(-36, 0, 38, 0);
+  g.addColorStop(0, lit ? '#e8b557' : '#a87a34');
+  g.addColorStop(0.24, lit ? '#fffbe2' : '#fbe6ae');
+  g.addColorStop(0.48, lit ? '#ffd676' : '#d6a349');
+  g.addColorStop(0.8, lit ? '#c98530' : '#8a5a22');
+  g.addColorStop(1, lit ? '#f0b450' : '#b98a48'); // light bouncing back off the stone
   c.fillStyle = g;
   c.beginPath();
-  c.moveTo(-9, -37);
-  c.quadraticCurveTo(0, -43, 9, -37);
-  c.bezierCurveTo(26, -28, 20, 4, 36, 24);
-  c.quadraticCurveTo(0, 35, -36, 24);
-  c.bezierCurveTo(-20, 4, -26, -28, -9, -37);
+  c.moveTo(-10, -36);
+  c.bezierCurveTo(-8, -44, 8, -44, 10, -36);
+  c.bezierCurveTo(24, -29, 19, 0, 27, 14);
+  c.quadraticCurveTo(31, 20, 38, 23);
+  c.lineTo(37, 28);
+  c.quadraticCurveTo(0, 40, -37, 28);
+  c.lineTo(-38, 23);
+  c.quadraticCurveTo(-31, 20, -27, 14);
+  c.bezierCurveTo(-19, 0, -24, -29, -10, -36);
   c.fill();
-  // Dark mouth, clapper, engraved bands.
-  c.fillStyle = '#8d5c2c';
+  // Dark mouth and clapper.
+  c.fillStyle = COLOR.bronze;
   c.beginPath();
-  c.ellipse(0, 25, 34, 7, 0, 0, TAU);
+  c.ellipse(0, 28, 34, 6, 0, 0, TAU);
   c.fill();
-  c.fillStyle = COLOR.goldLight;
+  c.fillStyle = lit ? COLOR.goldLight : COLOR.gold;
   c.beginPath();
-  c.arc(0, 31, 6.5, 0, TAU);
+  c.arc(0, 33, 6, 0, TAU);
   c.fill();
-  c.strokeStyle = 'rgba(141,92,44,0.55)';
-  c.lineWidth = 1.6;
-  for (const [y, w] of [[8, 24.5], [13, 27]]) {
+  // Engraved bands, with a frieze of hour marks between them.
+  c.strokeStyle = 'rgba(84,48,16,0.6)';
+  c.lineWidth = 1.3;
+  for (const [y, w] of [[-24, 18], [4, 22], [15, 28]]) {
     c.beginPath();
     c.moveTo(-w, y);
-    c.quadraticCurveTo(0, y + 9, w, y);
+    c.quadraticCurveTo(0, y + 8, w, y);
     c.stroke();
   }
-  c.strokeStyle = 'rgba(255,255,255,0.85)';
-  c.lineWidth = 2.4;
+  c.beginPath();
+  for (let i = -4; i <= 4; i++) {
+    const u = i / 4.6;
+    const y = 8 + 3.6 * (1 - u * u);
+    c.moveTo(u * 23, y);
+    c.lineTo(u * 25, y + 6.5);
+  }
+  c.stroke();
+  c.strokeStyle = 'rgba(255,255,255,0.8)';
+  c.lineWidth = 2;
   c.lineCap = 'round';
   c.beginPath();
-  c.moveTo(-13, -26);
-  c.bezierCurveTo(-18, -14, -16, -4, -19, 3);
+  c.moveTo(-13, -29);
+  c.bezierCurveTo(-18, -17, -15, -4, -20, 6);
   c.stroke();
 }
 
@@ -423,6 +452,56 @@ function buildRidge(rng, amp, rough) {
   return p;
 }
 
+// A gear as one path: toothed rim, hollow inside, joined by `spokes`.
+function buildGear(teeth, outer, root, inner, spokes = 0, hub = 0) {
+  const p = new Path2D();
+  const pitch = TAU / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const a = i * pitch;
+    for (const [u, rad] of [[0, root], [0.22, outer], [0.5, outer], [0.72, root]]) {
+      const x = Math.cos(a + u * pitch) * rad, y = Math.sin(a + u * pitch) * rad;
+      if (i === 0 && u === 0) p.moveTo(x, y); else p.lineTo(x, y);
+    }
+  }
+  p.closePath();
+  p.moveTo(inner, 0);
+  p.arc(0, 0, inner, 0, TAU, true);
+  for (let i = 0; i < spokes; i++) {
+    const a = (i * TAU) / spokes, w0 = 0.075, w1 = 0.03;
+    p.moveTo(Math.cos(a - w0) * hub, Math.sin(a - w0) * hub);
+    p.lineTo(Math.cos(a - w1) * (inner + 1), Math.sin(a - w1) * (inner + 1));
+    p.lineTo(Math.cos(a + w1) * (inner + 1), Math.sin(a + w1) * (inner + 1));
+    p.lineTo(Math.cos(a + w0) * hub, Math.sin(a + w0) * hub);
+    p.closePath();
+  }
+  return p;
+}
+
+// The clocktower that carries the sundial. (0, 0) is the dial's axle.
+function buildTower() {
+  const left = new Path2D(), right = new Path2D(), openings = new Path2D(), trim = new Path2D();
+  // [half width, top, bottom]
+  const steps = [[5, 0, 190], [16, 186, 236], [34, 232, 330], [52, 326, 470], [78, 466, 600], [118, 596, 720], [172, 716, 860], [240, 856, 1500]];
+  for (const [w, top, bottom] of steps) {
+    left.rect(-w, top, w * 1.24, bottom - top);
+    right.rect(w * 0.24, top, w * 0.76, bottom - top);
+    if (w > 10) trim.rect(-w - 4, top, w * 2 + 8, 5);
+  }
+  const door = (x, y, w, h) => {
+    openings.moveTo(x - w / 2, y);
+    openings.lineTo(x - w / 2, y - h + w / 2);
+    openings.arc(x, y - h + w / 2, w / 2, Math.PI, 0);
+    openings.lineTo(x + w / 2, y);
+    openings.closePath();
+  };
+  door(-6, 312, 20, 56);
+  for (const x of [-28, 2]) door(x, 440, 17, 76);
+  for (const x of [-50, -18, 14]) door(x, 576, 19, 68);
+  for (const x of [-88, -50, -12]) door(x, 700, 23, 66);
+  for (const x of [-140, -96, -52, -8]) door(x, 836, 27, 78);
+  return { left, right, openings, trim };
+}
+
 // Stable per-index noise for scattering endless parallax pieces.
 function hash(i, salt) {
   const s = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
@@ -442,15 +521,20 @@ export class Art {
     this.clouds = Array.from({ length: 4 }, () => sprite(620, 220, 310, 120, (c) => paintCloud(c, rng, 620, 220)));
     this.citadels = Array.from({ length: 7 }, () => buildCitadel(rng));
     this.ridges = [buildRidge(rng, 90, 0.35), buildRidge(rng, 120, 0.5), buildRidge(rng, 150, 0.2)];
+    this.tower = buildTower();
+    this.rimGear = buildGear(72, 322, 312, 303);
+    this.innerGear = buildGear(40, 232, 222, 212, 5, 118);
+    this.reticle = buildGear(30, 55, 50, 46);
+    this.escapement = buildGear(15, 29.5, 25, 22.5);
     this.warm = glowSprite(170, '#ffe3a6');
     this.soft = glowSprite(120, '#fffaf0');
-    this.coral = glowSprite(120, '#ffb08e');
+    this.amber = glowSprite(120, '#ffb45c');
     this.stars = Array.from({ length: 70 }, () => ({ x: rng() * 720, y: rng() * 820, r: 0.7 + rng() * 1.4, p: rng() * 6 }));
     this.motes = Array.from({ length: 26 }, () => ({ x: rng(), y: rng(), r: 1.4 + rng() * 2.6, s: rng() * 6, v: 0.4 + rng() }));
   }
 
   // ---- Backdrop -----------------------------------------------------------
-  backdrop(ctx, { sky, cam, t, view, surge }) {
+  backdrop(ctx, { sky, cam, t, view, surge, dial }) {
     const { left, right, top, bottom } = view;
     const w = right - left;
     const g = ctx.createLinearGradient(0, top, 0, bottom);
@@ -467,7 +551,9 @@ export class Art {
       ctx.globalAlpha = 1;
     }
 
-    this.sun(ctx, sky, cam, t, view, surge);
+    this.sun(ctx, sky, t, view, surge, dial);
+    this.sundial(ctx, sky, dial);
+    this.clocktower(ctx, sky, cam, dial);
 
     // Ground ridges sink away over the first part of the climb.
     const sink = -cam;
@@ -486,19 +572,19 @@ export class Art {
     }
 
     this.citadelLayer(ctx, sky, cam, t, view, 0, 0.1, 470, 0.5, 0.26);
-    this.cloudLayer(ctx, cam, t, view, 1, 0.16, 520, 0.62);
+    this.cloudLayer(ctx, cam, t, view, 1, 0.16, 520, 0.62, sky.night);
     this.citadelLayer(ctx, sky, cam, t, view, 2, 0.24, 640, 0.95, 0.56);
-    this.cloudLayer(ctx, cam, t, view, 3, 0.36, 760, 0.55);
+    this.cloudLayer(ctx, cam, t, view, 3, 0.36, 760, 0.55, sky.night);
   }
 
-  sun(ctx, sky, cam, t, view, surge) {
-    const x = 372 + 130 * Math.sin(-cam / 5200);
-    const y = 560 - 70 * Math.sin(-cam / 7000);
-    const R = 128 + surge * 16;
+  sun(ctx, sky, t, view, surge, dial) {
+    const { x, y } = dial;
+    const R = 96 + surge * 12;
+    const flare = mixRgb(sky.sun, rgb(COLOR.amber), dial.low * 0.75);
     let g = ctx.createRadialGradient(x, y, R * 0.6, x, y, 620);
-    g.addColorStop(0, css(sky.sun, 0.62));
-    g.addColorStop(0.28, css(sky.sun, 0.26));
-    g.addColorStop(1, css(sky.sun, 0));
+    g.addColorStop(0, css(flare, 0.62 + dial.low * 0.2));
+    g.addColorStop(0.28, css(flare, 0.26 + dial.low * 0.16));
+    g.addColorStop(1, css(flare, 0));
     ctx.fillStyle = g;
     ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
 
@@ -527,6 +613,131 @@ export class Art {
     ctx.beginPath();
     ctx.arc(0, 0, R, 0, TAU);
     ctx.fill();
+    if (sky.eclipse > 0.01) {
+      // The moon slides across and leaves a thin burning rim.
+      ctx.beginPath();
+      ctx.arc(0, 0, R + 1, 0, TAU);
+      ctx.clip();
+      ctx.fillStyle = css(mixRgb(sky.stops[0], sky.ridge, 0.4), 0.96);
+      ctx.beginPath();
+      ctx.arc((1 - sky.eclipse) * R * 2.2 + 5, (1 - sky.eclipse) * -R * 0.5 + 4, R - 3, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // The clock is the sky. Ten arcs, one for each second left on the dial.
+  sundial(ctx, sky, { x, y, clock, frozen, low, spin }) {
+    const beat = low * (0.5 + 0.5 * Math.cos((1 - (clock % 1)) * TAU));
+    const brass = mixRgb(sky.brass, sky.arc, frozen * 0.4);
+    const lit = mixRgb(mixRgb(sky.arc, rgb(COLOR.vermilion), low * 0.55), rgb('#f7a823'), frozen);
+    ctx.save();
+    ctx.translate(x, y);
+
+    ctx.save();
+    ctx.rotate(spin);
+    ctx.fillStyle = css(brass, 0.4);
+    ctx.fill(this.rimGear);
+    ctx.restore();
+    ctx.save();
+    ctx.rotate(spin * -1.8);
+    ctx.fillStyle = css(brass, 0.26);
+    ctx.fill(this.innerGear);
+    ctx.restore();
+
+    // Fixed scale: a hundred tenths, with a longer mark at every second.
+    for (const [every, from, to, w, a] of [[1, 252, 258, 1.2, 0.5], [10, 240, 258, 2.6, 0.85]]) {
+      ctx.beginPath();
+      for (let i = 0; i < 100; i += every) {
+        const k = (i / 100) * TAU - Math.PI / 2;
+        ctx.moveTo(Math.cos(k) * from, Math.sin(k) * from);
+        ctx.lineTo(Math.cos(k) * to, Math.sin(k) * to);
+      }
+      ctx.strokeStyle = css(brass, a);
+      ctx.lineWidth = w;
+      ctx.stroke();
+    }
+    // Astrolabe rete: an off-centre ecliptic and its tilted horizon.
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = css(brass, 0.45);
+    ctx.save();
+    ctx.rotate(spin * 0.7 + 0.6);
+    ctx.beginPath();
+    ctx.arc(0, -44, 166, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 210, 74, 0.4, 0, TAU);
+    ctx.stroke();
+    ctx.fillStyle = css(brass, 0.8);
+    for (let i = 0; i < 5; i++) {
+      const k = i * 1.2566 + 0.4;
+      ctx.beginPath();
+      ctx.arc(Math.cos(k) * 166, Math.sin(k) * 166 - 44, i === 2 ? 5.5 : 3.2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    const R = 280;
+    const seg = TAU / 10, gap = 0.028;
+    const arc = (i, part, width, style) => {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = style;
+      ctx.beginPath();
+      const a = -Math.PI / 2 + i * seg + gap;
+      ctx.arc(0, 0, R, a, a + (seg - gap * 2) * part);
+      ctx.stroke();
+    };
+    for (let i = 0; i < 10; i++) {
+      arc(i, 1, 22, css(brass, 0.17));
+      const part = clamp(clock - i, 0, 1);
+      if (part <= 0.003) continue;
+      if (frozen > 0.01) arc(i, part, 27, css(rgb('#a5610f'), frozen * 0.75));
+      arc(i, part, 38 + beat * 16 + frozen * 14, css(lit, 0.16 + frozen * 0.16 + beat * 0.14));
+      arc(i, part, 20 + beat * 4, css(lit, 0.86));
+      arc(i, part, 5 + frozen * 3, css(mixRgb(lit, [255, 255, 250], 0.7 + frozen * 0.2), 0.85 + frozen * 0.15));
+    }
+
+    // One slender hand sweeps back with the last lit second.
+    ctx.rotate((clock / 10) * TAU);
+    ctx.fillStyle = css(mixRgb(brass, lit, 0.35), 0.8);
+    ctx.beginPath();
+    ctx.moveTo(-5, -108);
+    ctx.lineTo(0, -262);
+    ctx.lineTo(5, -108);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -196, 8, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  clocktower(ctx, sky, cam, { x, y }) {
+    // It sinks ever more slowly, so the tower never leaves the view entirely.
+    const sink = 210 * (1 - Math.exp(cam / 7000));
+    const col = distance(sky, 0.62);
+    const tone = (c, a0, a1) => {
+      const g = ctx.createLinearGradient(0, 180, 0, 900);
+      g.addColorStop(0, css(c, a0));
+      g.addColorStop(1, css(mixRgb(c, sky.haze, 0.42), a1));
+      return g;
+    };
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-300, 104, 600, 1600);
+    ctx.clip();
+    ctx.translate(0, sink * 0.35);
+    ctx.fillStyle = tone(mixRgb(col, sky.sun, 0.3), 0.97, 0.94);
+    ctx.fill(this.tower.left);
+    ctx.fillStyle = tone(mixRgb(col, sky.ridge, 0.45), 0.97, 0.94);
+    ctx.fill(this.tower.right);
+    ctx.fillStyle = css(sky.brass, 0.6);
+    ctx.fill(this.tower.trim);
+    ctx.fillStyle = css(mixRgb(sky.arc, sky.sun, 0.4), 0.45 + sky.night * 0.45);
+    ctx.fill(this.tower.openings);
+    ctx.restore();
     ctx.restore();
   }
 
@@ -561,14 +772,14 @@ export class Art {
     });
   }
 
-  cloudLayer(ctx, cam, t, view, salt, parallax, spacing, alpha) {
+  cloudLayer(ctx, cam, t, view, salt, parallax, spacing, alpha, night) {
     this.scatter(cam, view, parallax, spacing, 160, (i, y) => {
       const s = this.clouds[Math.floor(hash(i, salt) * this.clouds.length)];
       const span = 1500;
       const drift = (hash(i, salt + 2) * span + t * (5 + parallax * 22)) % span;
       const k = 0.8 + hash(i, salt + 4) * 0.6;
       ctx.save();
-      ctx.globalAlpha = alpha * (0.65 + hash(i, salt + 6) * 0.35);
+      ctx.globalAlpha = alpha * (0.65 + hash(i, salt + 6) * 0.35) * (1 - night * 0.72);
       ctx.translate(drift - 390, y + (hash(i, salt + 8) - 0.5) * 200);
       ctx.scale(k, k);
       blit(ctx, s, 0, 0);
@@ -593,7 +804,7 @@ export class Art {
     // The mist that catches a falling orb.
     const top = 1130;
     const g = ctx.createLinearGradient(0, top, 0, view.bottom);
-    const c = mixRgb(sky.haze, [255, 251, 244], 0.55);
+    const c = mixRgb(sky.haze, [255, 251, 244], 0.55 - sky.night * 0.42);
     g.addColorStop(0, css(c, 0));
     g.addColorStop(0.55, css(c, 0.5));
     g.addColorStop(1, css(c, 0.88));
@@ -601,7 +812,7 @@ export class Art {
     ctx.fillRect(view.left, top, view.right - view.left, view.bottom - top);
     for (let i = 0; i < 3; i++) {
       const x = ((t * (12 + i * 7) + i * 470) % 1340) - 310;
-      ctx.globalAlpha = 0.8;
+      ctx.globalAlpha = 0.8 - sky.night * 0.55;
       blit(ctx, this.clouds[i], x, view.bottom - 26 - i * 14);
     }
     ctx.globalAlpha = 1;
@@ -675,8 +886,8 @@ export class Art {
       const x0 = Math.cos(a) * W, x1 = Math.cos(b) * W;
       const y0 = Math.sin(a) * 6, y1 = Math.sin(b) * 6;
       const light = clamp(0.5 - Math.cos((a + b) / 2) * 0.55, 0, 1);
-      poly(ctx, [0, -H, x0, y0, x1, y1], css(mixRgb(rgb('#6fb9bb'), rgb('#ffffff'), light), 0.93));
-      poly(ctx, [0, H, x0, y0, x1, y1], css(mixRgb(rgb('#e58d78'), rgb('#ffe9d2'), light), 0.93));
+      poly(ctx, [0, -H, x0, y0, x1, y1], css(mixRgb(rgb('#5f9486'), rgb('#ffffff'), light), 0.93));
+      poly(ctx, [0, H, x0, y0, x1, y1], css(mixRgb(rgb('#c98a4a'), rgb('#fff1cf'), light), 0.93));
       ctx.strokeStyle = 'rgba(255,255,255,0.8)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
@@ -695,20 +906,83 @@ export class Art {
     ctx.translate(x, y);
     const fade = ctx.globalAlpha;
     ctx.globalAlpha = fade * 0.7;
-    blit(ctx, this.coral, 0, 0);
+    blit(ctx, this.amber, 0, 0);
     ctx.globalAlpha = fade;
     ctx.rotate(Math.sin(t * 0.9 + o.phase) * 0.12);
     for (const [a, len, w] of [[-1.05, 25, 8], [1.05, 27, 8], [-0.5, 36, 10], [0.55, 34, 10], [0, 45, 12]]) {
       ctx.save();
       ctx.translate(0, 20);
       ctx.rotate(a);
-      poly(ctx, [0, 0, -w, -len * 0.62, 0, -len], '#ffe3d2');
-      poly(ctx, [0, 0, w, -len * 0.62, 0, -len], '#ee8b73');
+      poly(ctx, [0, 0, -w, -len * 0.62, 0, -len], '#ffe0cb');
+      poly(ctx, [0, 0, w, -len * 0.62, 0, -len], '#d9684a');
       poly(ctx, [0, 0, -w * 0.25, -len * 0.55, 0, -len], '#fffaf3');
       ctx.restore();
     }
-    poly(ctx, [-15, 20, 15, 20, 7, 31, -7, 31], '#c96f5d');
-    poly(ctx, [-15, 20, 0, 14, 15, 20, 0, 25], '#ffd2bb');
+    poly(ctx, [-15, 20, 15, 20, 7, 31, -7, 31], '#a4472f');
+    poly(ctx, [-15, 20, 0, 14, 15, 20, 0, 25], '#f7b795');
+    ctx.restore();
+  }
+
+  // Two glass cones, ruby over amber, turning on a brass spindle.
+  hourglass(ctx, o, x, y, t) {
+    ctx.save();
+    ctx.translate(x, y);
+    const fade = ctx.globalAlpha;
+    ctx.globalAlpha = fade * (0.8 + 0.2 * Math.sin(t * 2.4 + o.phase));
+    blit(ctx, this.warm, 0, 0);
+    ctx.globalAlpha = fade;
+    ctx.rotate(Math.sin(t * 0.8 + o.phase) * 0.16);
+
+    const H = 40, W = 29, N = 3.5;
+    const spin = t * 1.1 + o.phase;
+    const cone = (dir, dark, light) => {
+      for (let i = 0; i < 8; i++) {
+        const a = spin + (i * TAU) / 8, b = a + TAU / 8;
+        if (Math.sin((a + b) / 2) < -0.05) continue;
+        const shine = clamp(0.5 - Math.cos((a + b) / 2) * 0.6, 0, 1);
+        const xa = Math.cos(a), xb = Math.cos(b), ya = Math.sin(a) * 5, yb = Math.sin(b) * 5;
+        poly(ctx, [xa * W, dir * H + ya, xb * W, dir * H + yb, xb * N, 0, xa * N, 0], css(mixRgb(dark, light, shine), 0.9));
+        ctx.strokeStyle = 'rgba(255,250,232,0.7)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(xa * W, dir * H + ya);
+        ctx.lineTo(xa * N, 0);
+        ctx.stroke();
+      }
+    };
+    cone(-1, rgb('#a5322a'), rgb('#ffc3a0'));
+    cone(1, rgb('#b8691c'), rgb('#ffe9a8'));
+
+    // Falling sand and the small dune it feeds.
+    poly(ctx, [-15, H - 1, 0, H - 17, 15, H - 1], '#fff3cc');
+    ctx.fillStyle = '#fffbe8';
+    for (let i = 0; i < 7; i++) {
+      const u = (t * 1.5 + i / 7 + o.phase) % 1;
+      const yy = -10 + u * 34;
+      ctx.beginPath();
+      ctx.arc(Math.sin(i * 2.4 + t * 3) * 1.6 * (0.4 + u), yy, 1.5, 0, TAU);
+      ctx.fill();
+    }
+
+    // Turned brass caps and finials.
+    for (const d of [-1, 1]) {
+      const g = ctx.createLinearGradient(-W - 5, 0, W + 5, 0);
+      g.addColorStop(0, COLOR.goldDeep);
+      g.addColorStop(0.3, COLOR.goldLight);
+      g.addColorStop(0.6, COLOR.gold);
+      g.addColorStop(1, COLOR.bronze);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.roundRect(-W - 5, d * (H + 4) - 4, (W + 5) * 2, 8, 4);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, d * (H + 11), 4, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = COLOR.gold;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7, 3, 0, 0, TAU);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -729,13 +1003,13 @@ export class Art {
       ctx.roundRect(-L, -T + dy, L * 2, T * 2, 9);
       ctx.fill();
     };
-    slab(8, '#b98472');
-    slab(0, '#fbeedd');
+    slab(8, COLOR.bronze);
+    slab(0, '#e6bd6c');
     const g = ctx.createLinearGradient(-L, 0, L, 0);
-    g.addColorStop(0, '#5fa8a6');
-    g.addColorStop(0.35, '#c9ebe4');
-    g.addColorStop(0.5, '#8fcac6');
-    g.addColorStop(1, '#3f858c');
+    g.addColorStop(0, '#b98f58');
+    g.addColorStop(0.35, '#fffaf0');
+    g.addColorStop(0.5, '#ecdcc0');
+    g.addColorStop(1, '#94693a');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.roundRect(-L + 6, -T + 4, L * 2 - 12, T * 2 - 8, 6);
@@ -783,53 +1057,162 @@ export class Art {
     ctx.restore();
   }
 
-  orb(ctx, x, y, r, { stretch = 0, angle = 0, spin = 0, surge = 0, t = 0 }) {
+  // Sun-core escapement jewel: molten gold held in two turning brass rings.
+  orb(ctx, x, y, r, { stretch = 0, angle = 0, spin = 0, surge = 0, t = 0, gear = 0 }) {
     const pulse = 1 + Math.sin(t * 2.6) * 0.04;
     ctx.save();
     ctx.translate(x, y);
     ctx.save();
-    ctx.scale((0.72 + surge * 0.35) * pulse, (0.72 + surge * 0.35) * pulse);
-    blit(ctx, surge > 0.4 ? this.warm : this.coral, 0, 0);
+    ctx.scale((0.78 + surge * 0.35) * pulse, (0.78 + surge * 0.35) * pulse);
+    blit(ctx, surge > 0.4 ? this.warm : this.amber, 0, 0);
     ctx.restore();
     ctx.rotate(angle);
     ctx.scale(1 + stretch, 1 / (1 + stretch));
-    ctx.rotate(spin - angle);
-    // Porcelain-glass globe with a flame inside.
-    const g = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.1, 0, 0, r);
-    g.addColorStop(0, '#fffef8');
-    g.addColorStop(0.45, '#ffeec6');
-    g.addColorStop(0.8, '#ffc48f');
-    g.addColorStop(1, '#ee8a6d');
+    ctx.rotate(-angle);
+
+    // Escape wheel around the rim, turning against the inner cage.
+    ctx.save();
+    ctx.rotate(spin + gear);
+    ctx.fillStyle = COLOR.goldDeep;
+    ctx.fill(this.escapement);
+    ctx.restore();
+
+    const core = r * 0.86;
+    const g = ctx.createRadialGradient(-core * 0.28, -core * 0.32, core * 0.06, 0, 0, core);
+    g.addColorStop(0, '#fffef2');
+    g.addColorStop(0.36, '#ffeda8');
+    g.addColorStop(0.72, '#fbb53f');
+    g.addColorStop(1, '#cf6420');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, TAU);
+    ctx.arc(0, 0, core, 0, TAU);
     ctx.fill();
-    // Brass meridians and caps.
-    ctx.strokeStyle = 'rgba(181,130,58,0.75)';
-    ctx.lineWidth = 1.8;
-    for (const k of [0.36, 0.78]) {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, r * k, r * 0.97, 0, 0, TAU);
-      ctx.stroke();
-    }
-    ctx.fillStyle = COLOR.goldDeep;
-    for (const s of [-1, 1]) {
-      ctx.beginPath();
-      ctx.ellipse(0, s * r * 0.93, r * 0.4, r * 0.15, 0, 0, TAU);
-      ctx.fill();
-    }
-    ctx.fillStyle = COLOR.goldLight;
+
+    ctx.save();
+    ctx.rotate(-spin * 0.6 - gear * 1.7);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(107,67,27,0.7)';
     ctx.beginPath();
-    ctx.ellipse(-1, -r * 0.97, r * 0.3, r * 0.08, 0, 0, TAU);
+    ctx.ellipse(0, 0, core * 0.97, core * 0.4, 0, 0, TAU);
+    ctx.moveTo(core * 0.4, 0);
+    ctx.ellipse(0, 0, core * 0.4, core * 0.97, 0, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+
+    // Pivot jewel, and a specular that stays put while the wheels turn.
+    ctx.fillStyle = COLOR.vermilion;
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.4, 0, TAU);
     ctx.fill();
-    ctx.rotate(-spin);
-    // The specular stays put while the lantern rolls.
+    ctx.fillStyle = '#ffd9c0';
+    ctx.beginPath();
+    ctx.arc(-1.3, -1.5, 1.6, 0, TAU);
+    ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 2.8;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.74, Math.PI * 1.08, Math.PI * 1.42);
+    ctx.arc(0, 0, core * 0.76, Math.PI * 1.08, Math.PI * 1.42);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  // Concentric brass gears that close around the orb while time is stretched.
+  aimReticle(ctx, x, y, { power, angle, t, slow }) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.lineCap = 'round';
+    ctx.save();
+    ctx.rotate(angle * 0.5 + t * 0.4);
+    ctx.fillStyle = 'rgba(255,250,240,0.55)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 53, 0, TAU);
+    ctx.arc(0, 0, 46, 0, TAU, true);
+    ctx.fill();
+    ctx.fillStyle = COLOR.goldDeep;
+    ctx.fill(this.reticle);
+    ctx.restore();
+
+    if (slow) {
+      // Sixty minute marks drift outwards: the seconds are being stretched.
+      ctx.strokeStyle = COLOR.gold;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 60; i++) {
+        const a = (i / 60) * TAU - t * 0.7;
+        const r0 = 72 + power * 8;
+        const r1 = r0 + (i % 5 ? 5 : 12);
+        ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+        ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      }
+      ctx.stroke();
+    }
+
+    // Draw strength reads as an arc closing behind the orb.
+    const span = 0.2 + power * 1.25;
+    for (const [w, col] of [[8, COLOR.bronze], [4.5, power > 0.98 ? COLOR.amber : COLOR.goldLight]]) {
+      ctx.lineWidth = w;
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.arc(0, 0, 63, angle - span, angle + span);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Last cycle's flight as a translucent ribbon with the echo spark on it.
+  // `head` is how far along the spark is, in samples.
+  ghost(ctx, pts, head, { x, y, lo, hi, t, alpha, ready }) {
+    const n = pts.length / 2;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const trace = (from, to) => {
+      ctx.beginPath();
+      let pen = false;
+      for (let i = Math.max(0, from); i < Math.min(n, to); i++) {
+        const yy = pts[i * 2 + 1];
+        if (yy < lo || yy > hi) { pen = false; continue; }
+        if (pen) ctx.lineTo(pts[i * 2], yy); else ctx.moveTo(pts[i * 2], yy);
+        pen = true;
+      }
+      ctx.stroke();
+    };
+    const glow = ready ? 1 : 0.45;
+    for (const [w, col, a] of [[26, COLOR.amber, 0.13], [11, COLOR.gold, 0.3], [2.6, COLOR.goldLight, 0.85]]) {
+      ctx.globalAlpha = alpha * a * glow;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      trace(0, n);
+    }
+    // The stretch just behind the spark burns brighter.
+    ctx.globalAlpha = alpha * 0.55;
+    ctx.strokeStyle = COLOR.goldLight;
+    ctx.lineWidth = 7;
+    trace(Math.floor(head) - 14, Math.floor(head) + 1);
+
+    if (y > lo && y < hi) {
+      ctx.translate(x, y);
+      ctx.globalAlpha = alpha * 0.8;
+      ctx.save();
+      ctx.scale(0.5, 0.5);
+      blit(ctx, this.warm, 0, 0);
+      ctx.restore();
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.rotate(t * 1.6);
+      ctx.fillStyle = COLOR.goldLight;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const k = (i * Math.PI) / 4, rad = i % 2 ? 5 : 19;
+        ctx.lineTo(Math.cos(k) * rad, Math.sin(k) * rad);
+      }
+      ctx.fill();
+      ctx.strokeStyle = COLOR.goldDeep;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 23, 0, TAU);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -846,7 +1229,7 @@ export class Art {
       nx.push(d > 0.01 ? -dy / d : nx[i - 1] || 0);
       ny.push(d > 0.01 ? dx / d : ny[i - 1] || 0);
     }
-    for (const [w, col, alpha] of [[width, surge > 0.4 ? '#eda63c' : '#f08a6a', 0.6], [width * 0.42, '#fff6dc', 0.9]]) {
+    for (const [w, col, alpha] of [[width, surge > 0.4 ? '#f0ac3a' : '#e8803a', 0.6], [width * 0.42, '#fff6dc', 0.9]]) {
       const c = rgb(col);
       for (let i = 1; i < n; i++) {
         const u0 = (i - 1) / (n - 1), u1 = i / (n - 1);

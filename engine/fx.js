@@ -112,7 +112,7 @@ export class Fx {
     this.ripples.push({ x, y, radius, life, max: life, color, width, squash, delay });
   }
 
-  popup(x, y, text, { size = 34, color = '#1d4650', halo = 'rgba(255,250,242,0.85)', life = 0.95, rise = 74 } = {}) {
+  popup(x, y, text, { size = 34, color = '#3a2b2c', halo = 'rgba(255,250,240,0.88)', life = 0.95, rise = 74 } = {}) {
     if (this.popups.length >= 14) this.popups.shift();
     this.popups.push({ x, y, text, size, color, halo, life, max: life, rise });
   }

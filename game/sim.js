@@ -1,4 +1,4 @@
-// Solstice Drift rules and physics. Pure logic: no DOM, canvas or audio, so
+// Ten Second Sun rules and physics. Pure logic: no DOM, canvas or audio, so
 // the whole game runs under node:test. The view drains `events` each frame.
 //
 // World y grows downwards, so climbing means y gets smaller. `cam` is the
@@ -10,6 +10,7 @@ export const START_Y = 930;
 export const WALL = 34;
 const STAGE_W = 720;
 const STAGE_H = 1280;
+const PATH_STEP = 0.05; // seconds between samples of the orb's recorded path
 const MIST = 70; // how far below the stage the orb may sink before it is lost
 
 export function makeRng(seed) {
@@ -48,24 +49,26 @@ export function gustStrength(w, t) {
 // Written for a next terrace on the right (x about 505, up 600) and mirrored
 // when it is on the left. `up` is height above the current terrace.
 const TIERS = {
-  bells: { from: 0, items: [['bell', 190, 235], ['bell', 330, 365], ['bell', 175, 500]] },
+  bells: { from: 0, items: [['bell', 190, 235], ['bell', 330, 365], ['bell', 175, 500], ['hourglass', 345, 520]] },
   arch: { from: 0, items: [['arch', 235, 320], ['bell', 235, 520], ['crystal', 440, 235]] },
-  prisms: { from: 1, items: [['prism', 215, 260], ['prism', 370, 385], ['crystal', 150, 425], ['crystal', 520, 300]] },
-  breeze: { from: 1, items: [['wind', 360, 310, { dir: 1, h: 230 }], ['crystal', 175, 235], ['crystal', 290, 315], ['crystal', 405, 375], ['bell', 165, 505]] },
+  prisms: { from: 1, items: [['prism', 215, 260], ['prism', 370, 385], ['crystal', 150, 425], ['crystal', 520, 300], ['hourglass', 250, 515]] },
+  breeze: { from: 1, items: [['wind', 360, 310, { dir: 1, h: 230 }], ['crystal', 175, 235], ['crystal', 290, 315], ['crystal', 405, 375], ['bell', 165, 505], ['hourglass', 325, 500]] },
   mirrors: { from: 2, items: [['mirror', 130, 290, { angle: 0.55 }], ['prism', 335, 385], ['mirror', 590, 270, { angle: -0.6 }], ['bell', 170, 510]] },
-  shuttle: { from: 2, items: [['mirror', 330, 270, { angle: 0, tilt: 0.16, travel: 120 }], ['bell', 170, 430], ['prism', 300, 540]] },
+  shuttle: { from: 2, items: [['mirror', 330, 270, { angle: 0, tilt: 0.16, travel: 120 }], ['bell', 170, 430], ['hourglass', 330, 425], ['prism', 270, 545]] },
   gateway: { from: 3, items: [['wind', 360, 420, { dir: -1, h: 220 }], ['arch', 245, 330], ['prism', 245, 335], ['crystal', 480, 260], ['bell', 130, 540]] },
-  garden: { from: 3, items: [['crystal', 160, 220], ['crystal', 270, 270], ['prism', 400, 300], ['crystal', 290, 390], ['bell', 170, 475], ['mirror', 600, 330, { angle: -0.7 }]] },
+  garden: { from: 3, items: [['crystal', 160, 220], ['crystal', 270, 270], ['prism', 400, 300], ['crystal', 290, 390], ['bell', 170, 475], ['hourglass', 315, 515], ['mirror', 600, 330, { angle: -0.7 }]] },
 };
+const ARCHED = { arch: true, gateway: true };
 const TIER_NAMES = Object.keys(TIERS);
 
-export const RADIUS = { bell: 40, prism: 38, crystal: 40 };
+export const RADIUS = { bell: 40, prism: 38, crystal: 40, hourglass: 40 };
 export const ARCH = { open: 70, height: 230 }; // half opening, full height
 export const MIRROR = { half: 74, thick: 13 };
+const SCARCE = { bell: 'prism', hourglass: 'crystal' };
 const CHARGES = { bell: 2, prism: 2, mirror: 2 };
 
 export class Sim {
-  constructor({ mode = 'arcade', seed = 1, tuning = TUNING } = {}) {
+  constructor({ mode = 'loop', seed = 1, tuning = TUNING } = {}) {
     this.mode = mode;
     this.seed = seed;
     this.k = tuning;
@@ -84,8 +87,12 @@ export class Sim {
     this.score = 0;
     this.top = START_Y;
     this.climbed = 0;
-    this.clock = mode === 'arcade' ? tuning.arcadeTime : Infinity;
-    this.bonusScale = 1;
+    this.clock = tuning.clockMax;
+    this.elapsed = 0; // seconds lived, however often the dial was refilled
+    this.epoch = 1;
+    this.path = [this.orb.x, this.orb.y]; // this cycle's flight, sampled every PATH_STEP
+    this.ghost = null;
+    this.echoes = 0;
     this.lastLight = false;
     this.lastLightTime = 0;
     this.over = false;
@@ -106,6 +113,8 @@ export class Sim {
 
   get height() { return Math.max(0, Math.round((START_Y - this.top) / 40)); }
   get multiplier() { return multiplierFor(this.chain); }
+  // Clockbreak stops the dial in the Loop. A Blitz is always ten honest seconds.
+  get frozen() { return this.mode === 'loop' && this.surge > 0; }
 
   // ---- World generation -------------------------------------------------
   add(type, x, y, extra = {}) {
@@ -125,18 +134,22 @@ export class Sim {
 
   addTier() {
     const n = this.tier++;
+    // Higher up, pieces that give time thin out: more points, fewer seconds.
+    const thin = Math.min(0.94, Math.max(0, n - 3) * 0.06);
+    const scarce = this.rng() < thin;
     let name;
     if (n === 0) name = 'bells';
     else if (n === 1) name = 'arch';
     else {
-      const pool = TIER_NAMES.filter((k) => TIERS[k].from <= n && k !== this.lastTier);
+      const pool = TIER_NAMES.filter((k) => TIERS[k].from <= n && k !== this.lastTier && !(scarce && ARCHED[k]));
       name = pool[Math.floor(this.rng() * pool.length)];
     }
     this.lastTier = name;
     const right = n === 0 ? true : this.genX < 360;
     const jitter = () => (this.rng() - 0.5) * 24;
     const base = this.genY;
-    for (const [type, x, up, extra] of TIERS[name].items) {
+    for (const [kind, x, up, extra] of TIERS[name].items) {
+      const type = SCARCE[kind] && this.rng() < thin ? SCARCE[kind] : kind;
       const fixed = type === 'wind' || type === 'arch';
       const ex = { ...extra };
       if (!right && ex.dir) ex.dir = -ex.dir;
@@ -289,6 +302,7 @@ export class Sim {
       if (this.state !== 'air') return;
     }
 
+    this.checkEcho();
     if (this.lastLight) {
       this.lastLightTime += dt;
       if (this.lastLightTime > 4) return this.finish();
@@ -396,21 +410,25 @@ export class Sim {
     const points = this.k.points[o.type] * this.multiplier * (this.surge > 0 ? 2 : 1);
     this.score += points;
 
-    let time = 0;
-    if (this.mode === 'arcade' && !this.lastLight && (o.type === 'crystal' || this.chain % 5 === 0)) {
-      // Later bonuses shrink, so even a perfect run eventually ends.
-      const before = this.clock;
-      this.clock = Math.min(this.k.arcadeTime, this.clock + (this.chain % 5 === 0 ? 4 : 1) * this.bonusScale);
-      this.bonusScale *= 0.955;
-      time = this.clock - before;
-    }
+    const time = this.refill(o);
     this.emit('link', { kind: o.type, id: o.id, x, y, chain: this.chain, points, time, surge: this.surge > 0 });
 
-    if (this.surge > 0) this.surge = Math.min(this.k.surgeTime, this.surge + 0.8);
-    else if (this.chain >= this.nextSurge) {
+    if (this.surge <= 0 && this.chain >= this.nextSurge) {
       this.surge = this.k.surgeTime;
       this.emit('surge', { x, y });
     }
+  }
+
+  // Seconds a strike puts back on the dial. The dial never holds more than ten.
+  refill(o) {
+    const gift = this.k.refill[o.type];
+    if (!gift || this.mode !== 'loop' || this.lastLight) return 0;
+    // One bell can't be milked forever: after a few strikes it only scores.
+    o.paid = (o.paid || 0) + 1;
+    if (o.paid > this.k.paidStrikes) return 0;
+    const before = this.clock;
+    this.clock = Math.min(this.k.clockMax, before + gift);
+    return this.clock - before;
   }
 
   land(o) {
@@ -448,7 +466,7 @@ export class Sim {
     for (const o of this.objects) {
       if (o.type === 'terrace' && o.y < this.cam + STAGE_H - 90 && (!home || o.y > home.y)) home = o;
     }
-    const cost = this.mode === 'arcade' ? Math.min(this.k.fallPenalty, this.clock) : 0;
+    const cost = Math.min(this.k.fallPenalty[this.mode], this.clock);
     this.clock -= cost;
     this.state = 'mist';
     this.mist = { t: 0, x: this.orb.x, y: this.orb.y, home };
@@ -473,21 +491,82 @@ export class Sim {
     this.emit('return', { x: this.orb.x, y: m.home.y });
   }
 
-  // The arcade clock runs on wall time, so slow-motion aiming isn't free.
-  tickClock(real) {
-    if (this.over || this.lastLight || this.mode !== 'arcade') return;
-    this.clock = Math.max(0, this.clock - real);
+  // ---- The ten-second dial ------------------------------------------------
+  // The caller picks the time base: world time stretches while aiming, wall
+  // time does not.
+  tickClock(dt) {
+    if (this.over || this.lastLight) return;
+    const before = this.clock;
+    const frozen = this.frozen;
+    this.elapsed += frozen ? dt : Math.min(dt, before);
+    if (!frozen) {
+      this.clock = before - dt > 1e-6 ? before - dt : 0;
+      const left = Math.ceil(this.clock);
+      if (left < Math.ceil(before) && left >= 1 && left <= 3) this.emit('tick', { left });
+    }
+    this.recordPath();
+    while (this.elapsed + 1e-6 >= this.epoch * this.k.epochTime) this.grandChime();
     if (this.clock > 0) return;
     this.aim = null;
+    if (this.mode === 'blitz') return this.finish();
     this.lastLight = true; // whatever is still in flight may finish its arc
     this.emit('lastLight', { x: this.orb.x, y: this.orb.y, air: this.state === 'air' });
+  }
+
+  get cycleTime() { return this.elapsed - (this.epoch - 1) * this.k.epochTime; }
+
+  recordPath() {
+    const { path, orb } = this;
+    const want = Math.min(this.k.epochTime, this.cycleTime) / PATH_STEP;
+    const lx = path[path.length - 2], ly = path[path.length - 1];
+    const missing = Math.floor(want + 1e-6) + 1 - path.length / 2;
+    for (let i = 1; i <= missing; i++) path.push(lx + ((orb.x - lx) * i) / missing, ly + ((orb.y - ly) * i) / missing);
+  }
+
+  // Every ten seconds lived: a new epoch, and the last ten seconds return as a
+  // golden echo. The camera only climbs, so the echo is lifted to start where
+  // the orb is now; otherwise it would replay far below the screen.
+  grandChime() {
+    const { orb, path } = this;
+    this.epoch++;
+    const lift = orb.y - path[1];
+    this.ghost = { pts: path.map((v, i) => (i % 2 ? v + lift : v)), found: 0, foundAt: -9 };
+    this.path = [orb.x, orb.y];
+    this.emit('epoch', { epoch: this.epoch, seconds: (this.epoch - 1) * this.k.epochTime, x: orb.x, y: orb.y });
+  }
+
+  // Where last cycle's orb is right now.
+  echoAt(time = this.cycleTime, out = {}) {
+    const p = this.ghost.pts;
+    const f = Math.max(0, Math.min(p.length / 2 - 1, time / PATH_STEP));
+    const i = Math.min(p.length / 2 - 2, Math.floor(f)) * 2;
+    const u = f - i / 2;
+    out.x = p[i] + (p[i + 2] - p[i]) * u;
+    out.y = p[i + 1] + (p[i + 3] - p[i + 1]) * u;
+    return out;
+  }
+
+  checkEcho() {
+    const { ghost, orb } = this;
+    const e = this.k.echo;
+    if (!ghost || this.lastLight || this.cycleTime < e.arm) return;
+    if (ghost.found >= e.perCycle || this.elapsed - ghost.foundAt < e.cooldown) return;
+    for (let i = 0; i < ghost.pts.length; i += 2) {
+      if (Math.hypot(ghost.pts[i] - orb.x, ghost.pts[i + 1] - orb.y) > e.radius) continue;
+      ghost.found++;
+      ghost.foundAt = this.elapsed;
+      this.echoes++;
+      this.score += e.points;
+      this.emit('echo', { x: orb.x, y: orb.y, points: e.points });
+      return;
+    }
   }
 
   finish() {
     if (this.over) return;
     this.over = true;
     this.aim = null;
-    this.emit('over', { score: this.score, maxChain: this.maxChain, height: this.height, rung: this.rung });
+    this.emit('over', { score: this.score, maxChain: this.maxChain, height: this.height, rung: this.rung, epoch: this.epoch, elapsed: this.elapsed });
   }
 
   drain() {

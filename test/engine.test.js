@@ -295,6 +295,7 @@ test('audio: silent until unlocked, then every voice plays valid values', (t) =>
   assert.equal(a.ctx.state, 'running');
   for (const kind of ['bell', 'prism', 'mirror', 'crystal', 'arch']) for (let c = 1; c < 30; c++) a.combo(c, { kind, pan: c - 15 });
   a.shatter(4); a.sling(0); a.sling(1); a.tension(-5); a.land(1); a.surge(); a.sigh(); a.finale(true); a.finale(false); a.click();
+  a.tick(); a.tick(true); a.hourglass(-1); a.gong(); a.combo(9, { octave: 1 });
   for (let i = 0; i < 2000; i++) { a.ctx.currentTime += 1 / 60; a.update({ energy: 1, wind: 1 }); }
   assert.ok(made.starts > 200);
   assert.equal(a.voices, 0, 'finished voices are released');
@@ -316,6 +317,6 @@ test('audio: a browser without Web Audio, or one that throws, is harmless', () =
   for (const Context of [null, class { constructor() { throw new Error('no device'); } }]) {
     const a = new AudioEngine({ Context });
     assert.equal(a.unlock(), false);
-    a.combo(5); a.surge(); a.update({}); a.toggleMute(); a.suspend(); a.resume();
+    a.combo(5); a.surge(); a.tick(true); a.hourglass(); a.gong(); a.update({}); a.toggleMute(); a.suspend(); a.resume();
   }
 });

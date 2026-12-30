@@ -1,4 +1,4 @@
-// Solstice Drift, the flagship game: joins the pure simulation (sim.js) to
+// Ten Second Sun: joins the pure simulation (sim.js) to
 // input, sound, effects and drawing. The HUD listens through `onHud`,
 // `onState` and `onOver` and never reaches into the simulation.
 
@@ -8,11 +8,15 @@ import { COLOR, COPY, TUNING } from './theme.js';
 import { Spring, clamp, damp, easeOutBack, lerp, smooth } from '../engine/fx.js';
 
 const TAU = Math.PI * 2;
-const SPARK = [COLOR.goldLight, COLOR.gold, COLOR.porcelain, '#ffd0b4'];
-const SHARDS = ['#ffe3d2', '#f7a58b', '#fffaf3', '#ee8b73'];
+const SPARK = [COLOR.goldLight, COLOR.gold, COLOR.porcelain, '#f6b765'];
+const SHARDS = ['#ffe0cb', '#f0926c', '#fffaf3', '#d9684a'];
+const SAND = ['#fff3cc', '#f6cf7a', '#e9a84a', '#c9502f'];
+const HALO = 'rgba(255,250,236,0.95)';
+const ROMAN = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+const DIAL = { x: 360, y: 500, titleY: 600 };
 const TRAIL = 30;
 
-export class SolsticeGame {
+export class TenSecondSun {
   constructor({ viewport, loop, audio, fx, store, seed }) {
     Object.assign(this, { viewport, loop, audio, fx, store });
     this.art = new Art();
@@ -23,10 +27,14 @@ export class SolsticeGame {
     this.titleMix = 1;
     this.surgeMix = 0;
     this.wash = 0;
+    this.skyPos = 0;
+    this.dialSpin = 0;
+    this.dialRate = 0;
+    this.spinClock = 0; // wall time, so brass keeps turning in slow motion
     this.visual = new Map();
     this.view = { left: 0, right: 720, top: 0, bottom: 1280 };
     this.pose = {};
-    this.swapSim('arcade', seed ?? newSeed());
+    this.swapSim('loop', seed ?? newSeed());
   }
 
   // ---- Lifecycle -----------------------------------------------------------
@@ -40,6 +48,9 @@ export class SolsticeGame {
     this.spin = 0;
     this.pulled = { x: 0, y: 0 };
     this.notch = 0;
+    this.running = false;
+    this.dialClock = this.sim.clock;
+    this.lowMix = this.ghostMix = this.flash = 0;
     this.fx.clear();
     this.loop.resetTime();
   }
@@ -48,7 +59,8 @@ export class SolsticeGame {
     // The first run continues in the world already on the title screen.
     const fromTitle = this.state === 'title';
     this.swapSim(mode, fromTitle ? this.sim.seed : newSeed());
-    if (!fromTitle) this.wash = 1;
+    this.skyPos = 0;
+    if (!fromTitle) this.wash = 0.4;
     this.pull = null;
     this.teach = !this.store.get('taught', false);
     this.loop.paused = false;
@@ -58,9 +70,10 @@ export class SolsticeGame {
   restart() { this.start(this.sim.mode); }
 
   toTitle() {
-    this.swapSim('arcade', newSeed());
+    this.swapSim('loop', newSeed());
     this.wash = 1;
     this.titleMix = 1;
+    this.skyPos = 0;
     this.loop.paused = false;
     this.setState('title');
   }
@@ -76,14 +89,6 @@ export class SolsticeGame {
     if (this.state !== 'paused') return;
     this.loop.paused = false;
     this.setState('playing');
-  }
-
-  // Zen has no clock, so the player closes the run from the pause sheet.
-  endRun() {
-    if (this.state !== 'paused') return;
-    this.loop.paused = false;
-    this.setState('playing');
-    this.sim.finish();
   }
 
   setState(s) {
@@ -102,7 +107,7 @@ export class SolsticeGame {
     this.pull = null;
     if (this.state !== 'playing') return;
     if (pull && Math.hypot(pull.dx, pull.dy) > TUNING.pullDead && !sim.canAim() && sim.state === 'air' && !sim.lastLight) {
-      this.fx.ripple(sim.orb.x, sim.orb.y, { radius: 52, life: 0.35, color: COLOR.teal, width: 2 });
+      this.fx.ripple(sim.orb.x, sim.orb.y, { radius: 52, life: 0.35, color: COLOR.goldDeep, width: 2 });
       this.audio.tension(-5); // out of slings: a dull tap, never silence
     }
     sim.release();
@@ -157,7 +162,10 @@ export class SolsticeGame {
   frame(alpha, real, scaled) {
     const { sim, fx } = this;
     if (this.state === 'playing') {
-      sim.tickClock(real);
+      // The Loop dial runs on world time, so aiming in mid-air really does
+      // stretch it. A Blitz is ten seconds by the player's own watch.
+      // Either way it waits for the first sling.
+      if (this.running) sim.tickClock(sim.mode === 'loop' ? scaled : real);
       this.updatePull(real);
     }
     for (const e of sim.drain()) this.react(e);
@@ -169,6 +177,7 @@ export class SolsticeGame {
     this.titleMix += ((this.state === 'title' ? 1 : 0) - this.titleMix) * damp(4.2, real);
     this.surgeMix += ((sim.surge > 0 ? 1 : 0) - this.surgeMix) * damp(sim.surge > 0 ? 7 : 2.2, real);
     this.wash = Math.max(0, this.wash - real * 2.6);
+    this.updateDial(real);
     this.stretch.update(scaled);
     this.sink.update(scaled);
     fx.update(scaled, real);
@@ -182,12 +191,31 @@ export class SolsticeGame {
       wind: sim.wind,
     });
     this.onHud({
-      score: sim.score, mode: sim.mode, clock: sim.clock, height: sim.height,
+      score: sim.score, mode: sim.mode, clock: sim.clock, frozen: sim.frozen,
       chain: sim.chain, multiplier: multiplierFor(sim.chain) * (sim.surge > 0 ? 2 : 1),
       surge: sim.surge / TUNING.surgeTime,
       pips: sim.surge > 0 ? 5 : clamp(TUNING.surgeAt - (sim.nextSurge - sim.chain), 0, 5),
     });
     this.render(alpha, scaled);
+  }
+
+  // Everything the sky borrows from the clock is eased here.
+  updateDial(real) {
+    const { sim } = this;
+    const live = this.state === 'playing' || this.state === 'paused';
+    this.dialClock += (sim.clock - this.dialClock) * damp(sim.clock > this.dialClock ? 9 : 40, real);
+    const low = live && sim.clock <= 3 && !sim.frozen ? 1 : 0;
+    this.lowMix += (low - this.lowMix) * damp(6, real);
+    this.ghostMix += ((sim.ghost ? 1 : 0) - this.ghostMix) * damp(1.6, real);
+    this.flash = Math.max(0, this.flash - real * 1.5);
+    // Clockbreak turns the wheels backwards.
+    if (this.loop.paused) return;
+    const rate = sim.surge > 0 ? -0.55 : 0.1 + this.lowMix * 0.12;
+    this.dialRate += (rate - this.dialRate) * damp(3, real);
+    this.dialSpin += this.dialRate * real;
+    this.spinClock += real;
+    const to = sim.epoch - 1;
+    this.skyPos = to < this.skyPos ? to : Math.min(to, this.skyPos + real / 1.8);
   }
 
   vis(o) {
@@ -204,6 +232,7 @@ export class SolsticeGame {
     const pan = ((e.x ?? 360) - 360) / 360;
     switch (e.type) {
       case 'sling':
+        this.running = true;
         audio.sling(e.power);
         this.stretch.value = 0.06 + 0.16 * e.power;
         fx.ripple(e.x, e.y + (e.air ? 0 : 24), { radius: 60 + 70 * e.power, squash: e.air ? 1 : 0.42, color: COLOR.porcelain, life: 0.55 });
@@ -217,7 +246,7 @@ export class SolsticeGame {
         audio.surge();
         loop.hitStop(50);
         fx.shake(0.5);
-        fx.popup(360, clamp(e.y, sim.cam + 330, sim.cam + 760) - 190, COPY.popupSurge, { size: 50, life: 1.5, rise: 50, color: '#8a5a1c', halo: 'rgba(255,248,226,0.95)' });
+        fx.popup(360, clamp(e.y, sim.cam + 330, sim.cam + 760) - 190, COPY.popupSurge, { size: 54, life: 1.5, rise: 50, color: COLOR.bronze, halo: HALO });
         fx.burst(e.x, e.y, { count: 46, speed: 760, colors: SPARK, shape: 'star', size: 13, life: 1.2 });
         for (let i = 0; i < 3; i++) fx.ripple(e.x, e.y, { radius: 240 + i * 130, life: 0.9, delay: i * 0.08, color: COLOR.goldLight, width: 5 });
         break;
@@ -246,11 +275,31 @@ export class SolsticeGame {
         audio.sigh();
         fx.ripple(e.x, sim.cam + 1230, { radius: 210, squash: 0.25, life: 1, color: COLOR.porcelain, width: 6 });
         fx.burst(e.x, sim.cam + 1240, { count: 20, speed: 330, angle: -Math.PI / 2, spread: 1.7, colors: ['#fffaf2', '#ffe9d6'], size: 13, life: 0.9, gravity: 340 });
-        if (e.cost) fx.popup(clamp(e.x, 90, 630), sim.cam + 1130, `\u2212${Math.round(e.cost)}s`, { color: COLOR.coralDeep, size: 38 });
+        if (e.cost) fx.popup(clamp(e.x, 90, 630), sim.cam + 1130, `\u2212${e.cost.toFixed(1)}s`, { color: COLOR.vermilionDeep, size: 38 });
         break;
       case 'return':
         this.trail.length = 0;
         fx.ripple(e.x, e.y, { radius: 80, squash: 0.42, color: COLOR.porcelain });
+        break;
+      case 'tick':
+        audio.tick(true);
+        break;
+      case 'epoch':
+        audio.gong();
+        fx.shake(0.4);
+        this.flash = 1;
+        this.ghostMix = 0;
+        for (let i = 0; i < 4; i++) fx.ripple(e.x, e.y, { radius: 280 + i * 190, life: 1.3, delay: i * 0.1, color: i % 2 ? COLOR.gold : COLOR.goldLight, width: 9 - i * 1.6 });
+        fx.burst(e.x, e.y, { count: 34, speed: 640, colors: SPARK, shape: 'star', size: 12, life: 1.3 });
+        fx.popup(360, sim.cam + 372, `EPOCH ${roman(e.epoch)} \u00b7 ${e.seconds}s`, { size: 52, life: 1.9, rise: 26, color: COLOR.bronze, halo: HALO });
+        break;
+      case 'echo':
+        audio.chime(1174.7, { vel: 0.12, pan, decay: 2.4 });
+        audio.chime(1760, { vel: 0.07, delay: 0.09, pan: -pan, decay: 2 });
+        fx.ripple(e.x, e.y, { radius: 130, life: 0.8, color: COLOR.goldLight, width: 5 });
+        fx.ripple(e.x, e.y, { radius: 78, life: 0.7, delay: 0.08, color: COLOR.gold, width: 3 });
+        fx.burst(e.x, e.y, { count: 20, speed: 380, colors: SPARK, shape: 'star', size: 10, life: 0.9 });
+        fx.popup(clamp(e.x, 130, 590), e.y - 96, `+${e.points} ECHO`, { size: 36, color: COLOR.goldDeep, life: 1.2 });
         break;
       case 'lastLight':
         if (e.air) fx.popup(360, sim.cam + 470, COPY.popupLastLight, { size: 48, life: 1.6, rise: 30 });
@@ -272,11 +321,21 @@ export class SolsticeGame {
       if (o.type === 'arch') v.litTo = 1;
       if (o.type === 'bell') v.swing.kick(clamp(sim.orb.vx / 90, -5, 5) || 3);
     }
-    audio.combo(e.chain, { kind: e.kind, pan });
+    audio.combo(e.chain, { kind: e.kind, pan, octave: e.surge ? 1 : 0 });
     if (e.kind === 'crystal') {
       audio.shatter(e.chain, pan);
       fx.burst(e.x, e.y, { count: 22, speed: 520, colors: SHARDS, shape: 'shard', size: 13, life: 0.95, gravity: 720 });
       fx.burst(e.x, e.y, { count: 12, speed: 300, colors: SPARK, shape: 'star', size: 9, life: 0.8 });
+    } else if (e.kind === 'hourglass') {
+      audio.hourglass(pan);
+      fx.burst(e.x, e.y, { count: 14, speed: 460, colors: SHARDS, shape: 'shard', size: 14, life: 0.9, gravity: 720 });
+      fx.burst(e.x, e.y, { count: 44, speed: 360, colors: SAND, size: 5, life: 1.3, gravity: 640, drag: 1.4 });
+    } else if (e.kind === 'arch') {
+      this.flash = Math.max(this.flash, 0.7);
+      fx.ripple(e.x, e.y, { radius: 330, life: 1, color: COLOR.goldLight, width: 8 });
+      fx.ripple(e.x, e.y, { radius: 210, life: 0.9, delay: 0.1, color: COLOR.gold, width: 5 });
+      fx.burst(e.x, e.y, { count: 36, speed: 620, colors: SPARK, shape: 'star', size: 11, life: 1.1 });
+      if (e.time > 0) fx.popup(clamp(e.x, 130, 590), e.y - 116, COPY.popupArch, { size: 40, life: 1.3, color: COLOR.bronze, halo: HALO });
     } else {
       fx.burst(e.x, e.y, { count: 14 + Math.min(16, e.chain * 2), speed: 420, colors: SPARK, shape: e.kind === 'prism' ? 'star' : 'dot', size: 8, life: 0.85, gravity: 180 });
     }
@@ -285,7 +344,7 @@ export class SolsticeGame {
       fx.ripple(e.x, e.y, { radius: 110 + i * 55, delay: i * 0.07, color: e.surge ? COLOR.goldLight : COLOR.porcelain, width: 4 - i });
     }
     fx.popup(clamp(e.x, 90, 630), e.y - 62, `+${e.points}`, { size: Math.min(46, 28 + e.chain * 2) });
-    if (e.time > 0.45) fx.popup(clamp(e.x, 90, 630), e.y - 18, `+${Math.round(e.time)}s`, { size: 28, color: COLOR.tealDeep, life: 1.1 });
+    if (e.time >= 0.05) fx.popup(clamp(e.x, 90, 630), e.y - 14, `+${e.time.toFixed(1)}s`, { size: 34, color: COLOR.patinaDeep, life: 1.15 });
     this.stretch.value = -0.2;
     fx.shake(big ? 0.34 : 0.16);
     if (big || e.kind === 'prism') loop.hitStop(big ? 42 : 30);
@@ -303,13 +362,13 @@ export class SolsticeGame {
     const previous = store.get(`best:${mode}`, 0);
     const isBest = e.score > 0 && store.record(`best:${mode}`, e.score);
     store.record(`chain:${mode}`, e.maxChain);
-    store.record(`height:${mode}`, e.height);
+    store.record(`epoch:${mode}`, e.epoch);
     store.set('runs', (store.get('runs', 0) || 0) + 1);
     audio.finale(isBest);
     this.pull = null;
     this.loop.targetScale = 1;
     this.setState('over');
-    this.onOver({ ...e, mode, best: Math.max(previous, e.score), bestChain: store.get(`chain:${mode}`, 0), isBest });
+    this.onOver({ ...e, mode, best: Math.max(previous, e.score), bestEpoch: store.get(`epoch:${mode}`, 1), isBest });
   }
 
   // ---- Rendering -----------------------------------------------------------------------
@@ -324,15 +383,17 @@ export class SolsticeGame {
     const t = sim.t + (alpha - 1) * this.loop.dt;
     const title = smooth(this.titleMix);
     const cam = lerp(sim.prevCam, sim.cam, alpha) + 190 * title;
-    const sky = skyAt(-sim.cam, this.surgeMix);
+    const sky = skyAt(this.skyPos, this.surgeMix);
+    const dial = { x: DIAL.x, y: lerp(DIAL.y, DIAL.titleY, title), clock: this.dialClock, frozen: sim.mode === 'loop' ? this.surgeMix : 0, low: this.lowMix, spin: this.dialSpin };
     const ox = lerp(sim.orb.px, sim.orb.x, alpha) + this.pulled.x;
     const oy = lerp(sim.orb.py, sim.orb.y, alpha) + this.pulled.y;
 
-    art.backdrop(ctx, { sky, cam, t, view, surge: this.surgeMix });
+    art.backdrop(ctx, { sky, cam, t, view, surge: this.surgeMix, dial });
 
     ctx.save();
     ctx.translate(fx.shakeX, fx.shakeY - cam);
     this.drawWorld(ctx, t, cam, view, 1 - title);
+    if (sim.ghost && !sim.over) this.drawGhost(ctx, t, cam, view);
     this.drawTrail(ctx, ox, oy, scaled);
     if (sim.aim) this.drawAim(ctx, ox, oy);
     this.drawOrb(ctx, ox, oy, t, scaled);
@@ -347,6 +408,10 @@ export class SolsticeGame {
     ctx.restore();
     if (this.state === 'playing') this.drawTeaching(ctx, ox, oy - cam, t);
 
+    if (this.flash > 0) {
+      ctx.fillStyle = tint(COLOR.goldLight, 0.42 * this.flash ** 2);
+      ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
+    }
     if (this.wash > 0) {
       ctx.fillStyle = tint(COLOR.porcelain, smooth(this.wash));
       ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
@@ -374,6 +439,7 @@ export class SolsticeGame {
         else if (o.type === 'arch') art.arch(ctx, o, p.x, y, glow * r);
         else if (o.type === 'terrace') art.terrace(ctx, o, p.x, y, glow * r, o === sim.perch ? this.sink.value : 0);
         else if (o.type === 'crystal') art.crystal(ctx, o, p.x, y, t);
+        else if (o.type === 'hourglass') art.hourglass(ctx, o, p.x, y, t);
         else {
           // Spent instruments dim until the next chain.
           if (o.charges <= 0) ctx.globalAlpha *= 0.5 + 0.5 * v.flash;
@@ -384,6 +450,17 @@ export class SolsticeGame {
         ctx.globalAlpha = 1;
       }
     }
+  }
+
+  drawGhost(ctx, t, cam, view) {
+    const { sim } = this;
+    const e = TUNING.echo;
+    const spark = sim.echoAt(sim.cycleTime, this.pose);
+    this.art.ghost(ctx, sim.ghost.pts, sim.cycleTime * 20, {
+      x: spark.x, y: spark.y, t, alpha: this.ghostMix * 0.9,
+      lo: cam + view.top - 60, hi: cam + view.bottom + 60,
+      ready: sim.ghost.found < e.perCycle && sim.elapsed - sim.ghost.foundAt >= e.cooldown,
+    });
   }
 
   drawTrail(ctx, x, y, scaled) {
@@ -410,28 +487,21 @@ export class SolsticeGame {
     ctx.save();
     for (let i = 0; i < pts.length; i += 2) {
       const u = i / pts.length;
-      const r = 7.5 * (1 - u * 0.62);
+      const r = 7 * (1 - u * 0.62);
       ctx.globalAlpha = (1 - u) * 0.95;
-      ctx.fillStyle = COLOR.tealDeep;
+      ctx.fillStyle = COLOR.bronze;
       ctx.beginPath();
       ctx.arc(pts[i], pts[i + 1], r + 1.6, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = COLOR.porcelain;
+      ctx.fillStyle = COLOR.goldLight;
       ctx.beginPath();
       ctx.arc(pts[i], pts[i + 1], r, 0, TAU);
       ctx.fill();
     }
-    // Draw strength reads as an arc closing around the orb.
-    ctx.globalAlpha = 0.95;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 4;
-    const a = Math.atan2(-sim.aim.vy, -sim.aim.vx);
-    const span = 0.25 + sim.aim.power * 1.2;
-    ctx.strokeStyle = sim.aim.power > 0.98 ? COLOR.coralDeep : COLOR.tealDeep;
-    ctx.beginPath();
-    ctx.arc(x, y, 44, a - span, a + span);
-    ctx.stroke();
     ctx.restore();
+    this.art.aimReticle(ctx, x, y, {
+      power: sim.aim.power, angle: Math.atan2(-sim.aim.vy, -sim.aim.vx), t: this.spinClock, slow: sim.state === 'air',
+    });
   }
 
   drawOrb(ctx, x, y, t, scaled) {
@@ -453,17 +523,17 @@ export class SolsticeGame {
     const v = Math.hypot(orb.vx, orb.vy);
     const flying = sim.state === 'air' ? clamp(v / 14000, 0, 0.1) : 0;
     const angle = sim.state === 'air' && v > 60 ? Math.atan2(orb.vy, orb.vx) : -Math.PI / 2;
-    art.orb(ctx, x, y, r, { stretch: clamp(this.stretch.value + flying, -0.24, 0.24), angle, spin: this.spin, surge: this.surgeMix, t });
+    art.orb(ctx, x, y, r, { stretch: clamp(this.stretch.value + flying, -0.24, 0.24), angle, spin: this.spin, surge: this.surgeMix, t, gear: this.spinClock * 0.9 });
 
-    // Remaining mid-air slings circle the lantern as small moons.
+    // Remaining mid-air slings circle the orb as small moons.
     if (sim.state === 'air' && this.state === 'playing') {
       for (let i = 0; i < sim.slings; i++) {
         const a = t * 2.4 + (i * TAU) / TUNING.airSlings[sim.mode];
-        ctx.fillStyle = COLOR.tealDeep;
+        ctx.fillStyle = COLOR.bronze;
         ctx.beginPath();
         ctx.arc(x + Math.cos(a) * 42, y + Math.sin(a) * 42, 6.4, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = COLOR.porcelain;
+        ctx.fillStyle = COLOR.goldLight;
         ctx.beginPath();
         ctx.arc(x + Math.cos(a) * 42, y + Math.sin(a) * 42, 4.4, 0, TAU);
         ctx.fill();
@@ -503,7 +573,7 @@ export class SolsticeGame {
       ctx.arc(hx, hy, 25 - press * 4, 0, TAU);
       ctx.fill();
       ctx.lineWidth = 2.5;
-      ctx.strokeStyle = COLOR.tealDeep;
+      ctx.strokeStyle = COLOR.bronze;
       ctx.stroke();
       ctx.restore();
       this.caption(ctx, COPY.hint, 1192);
@@ -532,6 +602,12 @@ export class SolsticeGame {
     ctx.fillText(text, 360, y + 1);
     ctx.restore();
   }
+}
+
+export function roman(n) {
+  let out = '';
+  for (const [value, mark] of ROMAN) while (n >= value) { out += mark; n -= value; }
+  return out;
 }
 
 function newSeed() { return (Math.random() * 0xffffffff) >>> 0; }

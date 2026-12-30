@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#86bfc6">
+<meta name="theme-color" content="#bfd0c8">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Solstice Drift</title>
+<title>Ten Second Sun</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -18,13 +18,12 @@
   <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9.6v4.8h3.4L12 18.4V5.6L7.4 9.6zM15.8 9.6l4.8 4.8M20.6 9.6l-4.8 4.8"/></symbol>
   <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4.2h-4.2"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4.5 11 12 4.6 19.5 11M6.6 9.6V19h3.6v-3.6a1.8 1.8 0 0 1 3.6 0V19h3.6V9.6"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9v4l2.6 1.6M9.8 3.4h4.4"/></symbol>
-  <symbol id="i-drift" viewBox="0 0 24 24"><path d="M3.5 9.4h9.8a2.6 2.6 0 1 0-2.5-3.3M3.5 13h14a2.6 2.6 0 1 1-2.5 3.3M3.5 16.6h6.4"/></symbol>
-  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 20V4.6M6 5.4c4-2 8 2 12 0v8c-4 2-8-2-12 0"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M19.4 9.2A8 8 0 1 0 20 12M20.2 4.8v4.6h-4.6"/><path d="M12 8v4.2l2.7 1.7"/></symbol>
+  <symbol id="i-blitz" viewBox="0 0 24 24"><circle cx="12" cy="13.4" r="7.2"/><path d="M9.8 3h4.4M12 3v3.2M18 6.2l1.4 1.4M12 13.4l3-3.4"/></symbol>
 </svg>
 
 <main id="stage">
-  <canvas id="game" aria-label="Solstice Drift. Drag and release to sling the lantern." tabindex="-1"></canvas>
+  <canvas id="game" aria-label="Ten Second Sun. Drag and release to sling the sun." tabindex="-1"></canvas>
 
   <div id="hud" class="layer" inert>
     <div class="bar">
@@ -37,7 +36,8 @@
         <circle class="track" cx="24" cy="24" r="20"/>
         <circle id="ring" class="fill" cx="24" cy="24" r="20" pathLength="100"/>
       </svg>
-      <span id="clock" class="num">90</span>
+      <span id="clock" class="num">10.00</span>
+      <span class="badge" aria-hidden="true">FREEZE</span>
     </div>
     <div class="tools">
       <button class="glass icon" data-act="mute" aria-label="Mute sound" aria-pressed="false"><svg><use href="#i-sound"/></svg></button>
@@ -51,40 +51,41 @@
   </div>
 
   <section id="title" class="layer sheet" aria-label="Title">
-    <h1 aria-label="Solstice Drift">
-      <svg class="wordmark" viewBox="0 0 412 176" aria-hidden="true">
+    <h1 aria-label="Ten Second Sun">
+      <svg class="wordmark" viewBox="0 0 510 206" aria-hidden="true">
         <!-- Drawn letterforms, so the title looks the same on every device. -->
-        <g transform="translate(6 12)">
-          <path d="M31 9C27-1 6 0 5 14c-1 15 28 11 28 27C33 57 8 58 3 44"/>
-          <circle class="disc" cx="75" cy="27" r="27"/>
-          <path d="M120 0v54h25"/>
-          <path d="M183 9C179-1 158 0 157 14c-1 15 28 11 28 27 0 16-25 17-30 3"/>
-          <path d="M197 0h38M216 0v54"/>
-          <path d="M252 0v54"/>
-          <path d="M314 9a27 27 0 1 0 0 36"/>
-          <path d="M358 0h-26v54h26M332 26h22"/>
+        <g transform="translate(6 6)">
+          <path d="M0 0h40M20 0v54"/>
+          <path d="M90 0H56v54h34M56 26h28"/>
+          <path d="M108 54V0l38 54V0"/>
+          <path d="M213 9C209-1 188 0 187 14c-1 15 28 11 28 27 0 16-25 17-30 3"/>
+          <path d="M265 0h-34v54h34M231 26h28"/>
+          <path d="M324 9a27 27 0 1 0 0 36"/>
+          <circle class="disc" cx="363" cy="27" r="27"/>
+          <path d="M406 54V0l38 54V0"/>
+          <path d="M460 0v54h11a27 27 0 0 0 0-54z"/>
         </g>
-        <g transform="translate(88 112)">
-          <path d="M0 0v54h13a27 27 0 0 0 0-54z"/>
-          <path d="M62 54V0h16a15 15 0 0 1 0 30H62M78 30l17 24"/>
-          <path d="M118 0v54"/>
-          <path d="M168 0h-26v54M142 26h22"/>
-          <path d="M182 0h42M203 0v54"/>
+        <g class="big" transform="translate(98 90) scale(2)">
+          <path d="M30 9C26-1 5 0 4 14c-1 15 28 11 28 27C32 57 7 58 2 44"/>
+          <path d="M57 0v34a20 20 0 0 0 40 0V0"/>
+          <path d="M122 54V0l38 54V0"/>
         </g>
+        <!-- Ten marks, five either side: the ten seconds. -->
+        <path class="marks" d="M8 118v52M24 126v36M40 126v36M56 126v36M72 126v36M440 126v36M456 126v36M472 126v36M488 126v36M504 118v52"/>
       </svg>
     </h1>
     <div class="modes">
-      <button class="glass mode primary" data-act="arcade">
-        <svg><use href="#i-clock"/></svg>
-        <span class="name">Arcade</span>
-        <span class="sub">90 seconds. Chains earn more.</span>
-        <span class="best" id="bestArcade"></span>
+      <button class="glass mode primary" data-act="loop">
+        <svg><use href="#i-loop"/></svg>
+        <span class="name">10s Loop</span>
+        <span class="sub">Ring bells to win back time. Never more than ten.</span>
+        <span class="best" id="bestLoop"></span>
       </button>
-      <button class="glass mode" data-act="zen">
-        <svg><use href="#i-drift"/></svg>
-        <span class="name">Zen</span>
-        <span class="sub">No clock. Climb as you like.</span>
-        <span class="best" id="bestZen"></span>
+      <button class="glass mode" data-act="blitz">
+        <svg><use href="#i-blitz"/></svg>
+        <span class="name">10s Blitz</span>
+        <span class="sub">Ten seconds. No refills. One more run.</span>
+        <span class="best" id="bestBlitz"></span>
       </button>
     </div>
     <button class="glass icon corner" data-act="mute" aria-label="Mute sound" aria-pressed="false"><svg><use href="#i-sound"/></svg></button>
@@ -95,7 +96,6 @@
       <h2>Paused</h2>
       <button class="row primary" data-act="resume"><svg><use href="#i-play"/></svg>Resume</button>
       <button class="row" data-act="restart"><svg><use href="#i-again"/></svg>Restart</button>
-      <button class="row" data-act="finish" id="finish"><svg><use href="#i-flag"/></svg>Finish run</button>
       <button class="row" data-act="home"><svg><use href="#i-home"/></svg>Title</button>
     </div>
   </section>
@@ -106,9 +106,10 @@
       <p class="final num" id="finalScore">0</p>
       <p class="record" id="record"></p>
       <dl>
-        <div><dt>Longest chain</dt><dd class="num" id="statChain">0</dd></div>
-        <div><dt>Height</dt><dd class="num" id="statHeight">0 m</dd></div>
-        <div><dt>Notes rung</dt><dd class="num" id="statRung">0</dd></div>
+        <div><dt>Best Epoch</dt><dd id="statEpoch">I</dd></div>
+        <div><dt>Longest Chain</dt><dd class="num" id="statChain">0</dd></div>
+        <div><dt>Time Lived</dt><dd class="num" id="statTime">0.0 s</dd></div>
+        <div><dt>Chimes Rung</dt><dd class="num" id="statRung">0</dd></div>
       </dl>
       <button class="row primary" data-act="restart"><svg><use href="#i-again"/></svg>Play again</button>
       <button class="row" data-act="home"><svg><use href="#i-home"/></svg>Title</button>
@@ -116,7 +117,7 @@
   </section>
 </main>
 
-<noscript>Solstice Drift needs JavaScript to run.</noscript>
+<noscript>Ten Second Sun needs JavaScript to run.</noscript>
 <script>
   // Browsers refuse ES modules over file:, so a double-clicked index.html
   // loads the generated single-file build of the very same sources instead.

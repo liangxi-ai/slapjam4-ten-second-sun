@@ -1,4 +1,5 @@
-// Procedural Web Audio: marimba, kalimba, bells, wind and a generative bed.
+// Procedural Web Audio: marimba, kalimba, bells, clockwork, gong, wind and a
+// generative bed.
 // No samples. Every pitched sound comes from one pentatonic scale, so any
 // combination of game events stays consonant.
 
@@ -264,9 +265,9 @@ export class AudioEngine {
   }
 
   // The combo voice: one marimba note that grows into an arpeggiated chord.
-  combo(chain, { kind = 'bell', pan = 0 } = {}) {
+  combo(chain, { kind = 'bell', pan = 0, octave = 0 } = {}) {
     if (!this.ready) return;
-    const d = comboDegree(chain);
+    const d = comboDegree(chain) + octave * PENTATONIC.length;
     const f = (deg) => midiToFreq(degreeToMidi(deg));
     this.marimba(f(d), { vel: 0.34, pan });
     if (chain >= 2) this.marimba(f(d - 3), { vel: 0.15, pan: pan - 0.2, delay: 0.012 });
@@ -285,6 +286,49 @@ export class AudioEngine {
     for (let i = 0; i < 4; i++) {
       this.chime(midiToFreq(degreeToMidi(d + 5 + i)), { vel: 0.045, delay: 0.02 + i * 0.045, pan: pan + (i - 1.5) * 0.25, decay: 0.8 });
     }
+  }
+
+  // Pocket watch: a dry escapement click with a small brass ring behind it.
+  // `urgent` answers the tick with a lower tock.
+  tick(urgent = false) {
+    if (!this.ready) return;
+    const at = this.ctx.currentTime;
+    const out = this.output(0, 0.12, 1);
+    const click = (when, freq, vel) => {
+      this.hiss(when, { from: 4200, to: 2600, peak: vel * 0.7, length: 0.022, q: 2.2, out });
+      this.partial(freq, when, vel, 0.045, out, 0.001);
+      this.partial(freq * 2.71, when, vel * 0.4, 0.03, out, 0.001);
+    };
+    click(at, 1760, urgent ? 0.26 : 0.14);
+    if (urgent) {
+      click(at + 0.13, 1318.5, 0.2);
+      this.partial(73.4, at, 0.2, 0.2, out, 0.006);
+    }
+  }
+
+  // Glass breaks, then grains of sand run down over an open fifth.
+  hourglass(pan = 0) {
+    if (!this.ready) return;
+    const at = this.ctx.currentTime;
+    const out = this.output(pan, 0.7, 2);
+    this.hiss(at, { from: 6800, to: 3600, peak: 0.07, length: 0.16, type: 'highpass', q: 0.7, out });
+    this.hiss(at + 0.05, { from: 7600, to: 4200, peak: 0.035, length: 0.6, q: 0.9, out });
+    [5, 8, 10, 13].forEach((deg, i) => {
+      this.chime(midiToFreq(degreeToMidi(deg)), { vel: 0.085 - i * 0.012, delay: i * 0.055, pan: pan + (i - 1.5) * 0.2, decay: 1.8 });
+    });
+  }
+
+  // Cathedral bronze: inharmonic partials over a slow beating fundamental.
+  gong() {
+    if (!this.ready) return;
+    const at = this.ctx.currentTime;
+    const out = this.output(0, 0.9, 8);
+    const root = midiToFreq(ROOT_MIDI - 24);
+    for (const [ratio, vel, decay, attack] of [
+      [1, 0.3, 5.5, 0.012], [1.006, 0.2, 5, 0.02], [2, 0.2, 4.2, 0.008], [2.4, 0.09, 3.2, 0.01],
+      [3, 0.11, 2.8, 0.006], [4.02, 0.08, 2.2, 0.004], [5.43, 0.05, 1.5, 0.003], [8.2, 0.03, 0.8, 0.002],
+    ]) this.partial(root * ratio, at, vel, decay, out, attack);
+    this.hiss(at, { from: 380, to: 140, peak: 0.09, length: 0.3, q: 0.8, out });
   }
 
   sling(power = 1) {

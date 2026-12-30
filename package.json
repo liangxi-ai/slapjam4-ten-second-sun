@@ -1,8 +1,8 @@
 {
-  "name": "slapjam-kit",
+  "name": "ten-second-sun",
   "version": "1.0.0",
   "private": true,
-  "description": "Zero-dependency 720x1280 portrait HTML5 game kit, with the complete flagship game Solstice Drift.",
+  "description": "Ten Second Sun: a zero-dependency 720x1280 portrait HTML5 game for Slapjam #4, theme 10 Seconds.",
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {

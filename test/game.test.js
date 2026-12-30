@@ -41,10 +41,10 @@ test('sling: a tiny pull cancels, and a perched orb never fires into stone', () 
 });
 
 test('sling: mid-air slings are limited and refill on landing', () => {
-  const s = bare({ mode: 'arcade' });
+  const s = bare({ mode: 'loop' });
   s.setPull(0, 200);
   s.release();
-  for (let i = 0; i < TUNING.airSlings.arcade; i++) {
+  for (let i = 0; i < TUNING.airSlings.loop; i++) {
     assert.equal(s.canAim(), true);
     s.setPull(0, 100);
     assert.equal(s.release(), true);
@@ -52,7 +52,7 @@ test('sling: mid-air slings are limited and refill on landing', () => {
   assert.equal(s.canAim(), false);
   run(s, 3);
   assert.equal(s.state, 'perched');
-  assert.equal(s.slings, TUNING.airSlings.arcade);
+  assert.equal(s.slings, TUNING.airSlings.loop);
 });
 
 test('sling: the preview matches the real flight', () => {
@@ -138,7 +138,7 @@ test('scoring: multiplier steps up with the chain and is capped', () => {
 });
 
 test('scoring: points use kind, multiplier and surge', () => {
-  const s = bare({ mode: 'zen' });
+  const s = bare({ mode: 'blitz' });
   const got = [];
   for (let i = 0; i < 7; i++) {
     s.link({ type: 'bell', id: 1 }, 0, 0);
@@ -150,7 +150,7 @@ test('scoring: points use kind, multiplier and surge', () => {
 });
 
 test('surge: begins at five links, fades, and needs five more to return', () => {
-  const s = bare({ mode: 'zen' });
+  const s = bare({ mode: 'blitz' });
   const link = () => s.link({ type: 'bell', id: 1 }, 0, 0);
   for (let i = 0; i < 4; i++) link();
   assert.equal(s.surge, 0);
@@ -166,22 +166,22 @@ test('surge: begins at five links, fades, and needs five more to return', () => 
 });
 
 test('chain: survives a quick re-sling, ends when the orb settles', () => {
-  const s = bare({ mode: 'arcade' });
+  const s = bare({ mode: 'loop' });
   s.chain = 4;
   s.land(s.objects[0]);
-  run(s, TUNING.linger.arcade * 0.7);
+  run(s, TUNING.linger.loop * 0.7);
   assert.equal(s.chain, 4);
   s.setPull(0, 120);
   s.release();
   run(s, 2);
   assert.equal(s.state, 'perched');
-  run(s, TUNING.linger.arcade + 0.1);
+  run(s, TUNING.linger.loop + 0.1);
   assert.equal(s.chain, 0);
   assert.ok(types(s).includes('chainEnd'));
 });
 
 test('chain: a bell rings twice, then rests until the chain ends', () => {
-  const s = bare({ mode: 'zen' });
+  const s = bare({ mode: 'blitz' });
   const b = s.add('bell', 360, 700, { phase: 0 });
   for (let i = 0; i < 3; i++) { fly(s, 360, 620, 0, 500); run(s, 0.6); }
   assert.equal(s.rung, 2);
@@ -190,8 +190,14 @@ test('chain: a bell rings twice, then rests until the chain ends', () => {
   assert.equal(b.charges, 2);
 });
 
-test('mist: Arcade loses time, Zen loses nothing, and both return to a terrace', () => {
-  for (const mode of ['arcade', 'zen']) {
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
+const strike = (s, type) => {
+  s.link({ type, id: 1 }, 0, 0);
+  return s.drain().find((e) => e.type === 'link');
+};
+
+test('mist: a fall costs the Loop a second, a Blitz nothing, and both return to a terrace', () => {
+  for (const mode of ['loop', 'blitz']) {
     const s = bare({ mode });
     s.score = 500;
     s.chain = 3;
@@ -200,40 +206,186 @@ test('mist: Arcade loses time, Zen loses nothing, and both return to a terrace',
     assert.equal(s.state, 'perched');
     assert.equal(s.chain, 0);
     assert.equal(s.score, 500);
-    assert.equal(s.clock, mode === 'arcade' ? 87 : Infinity);
+    assert.equal(s.clock, 10 - TUNING.fallPenalty[mode]);
     assert.ok(types(s).includes('mist'));
   }
 });
 
-test('clock: Arcade ends once, after the last flight; Zen never does', () => {
-  const s = bare({ mode: 'arcade' });
+test('hourglass: shatters once, gives time and counts towards the chain', () => {
+  const s = bare({ mode: 'loop' });
+  const h = s.add('hourglass', 360, 600);
+  s.clock = 4;
+  fly(s, 360, 700, 0, -1200);
+  run(s, 0.6);
+  assert.equal(h.dead, true);
+  assert.ok(!s.objects.includes(h));
+  assert.deepEqual([s.rung, s.chain], [1, 1]);
+  near(s.clock, 6.4);
+  assert.equal(s.drain().find((e) => e.type === 'link').kind, 'hourglass');
+});
+
+test('loop: starts at 10.00 and refills by kind', () => {
+  assert.equal(new Sim({ mode: 'loop' }).clock, 10);
+  for (const [type, want] of [['bell', 1.1], ['hourglass', 2.4], ['arch', 7], ['prism', 0], ['mirror', 0], ['crystal', 0]]) {
+    const s = bare({ mode: 'loop' });
+    s.clock = 3;
+    near(strike(s, type).time, want);
+    near(s.clock, 3 + want);
+  }
+});
+
+test('loop: no refill ever lifts the dial above 10.00', () => {
+  for (const type of ['bell', 'hourglass', 'arch']) {
+    const s = bare({ mode: 'loop' });
+    s.clock = 9.5;
+    near(strike(s, type).time, 0.5);
+    assert.equal(s.clock, 10);
+    assert.equal(strike(s, type).time, 0);
+    assert.equal(s.clock, 10);
+  }
+});
+
+test('loop: one bell stops giving time after two strikes', () => {
+  const s = bare({ mode: 'loop' });
+  const bell = { type: 'bell', id: 1 };
+  s.clock = 2;
+  for (let i = 0; i < 6; i++) s.link(bell, 0, 0);
+  near(s.clock, 2 + 2 * TUNING.refill.bell);
+});
+
+test('loop: at 0.00 the last flight may finish, then the run ends once', () => {
+  const s = bare({ mode: 'loop' });
   s.setPull(0, 200);
   s.release();
-  s.tickClock(91);
-  assert.equal(s.over, false);
-  assert.equal(s.canAim(), false);
+  s.tickClock(11);
+  assert.deepEqual([s.clock, s.over, s.lastLight, s.canAim()], [0, false, true, false]);
+  assert.equal(strike(s, 'hourglass').time, 0, 'nothing revives a spent dial');
   run(s, 6);
   assert.equal(s.over, true);
   assert.equal(types(s).filter((t) => t === 'over').length, 1);
   const score = s.score;
   run(s, 1);
   assert.equal(s.score, score);
-
-  const z = bare({ mode: 'zen' });
-  z.tickClock(1e6);
-  assert.equal(z.over || z.lastLight, false);
 });
 
-test('clock: time bonuses shrink, so no run lasts forever', () => {
-  const s = bare({ mode: 'arcade' });
-  let gained = 0;
-  for (let i = 0; i < 3000; i++) {
-    s.clock = 10;
-    s.link({ type: 'crystal', id: 1 }, 0, 0);
-    gained += s.clock - 10;
-    assert.ok(s.clock <= TUNING.arcadeTime);
+test('blitz: starts at 10.00, never refills, ends exactly at 0.00', () => {
+  const s = bare({ mode: 'blitz' });
+  assert.equal(s.clock, 10);
+  fly(s, 360, 400, 0, -200);
+  let ticks = 0;
+  while (!s.over) {
+    s.tickClock(DT);
+    ticks++;
+    const before = s.clock;
+    if (!s.over && ticks % 60 === 0) {
+      for (const type of ['bell', 'hourglass', 'arch']) assert.equal(strike(s, type).time, 0);
+    }
+    assert.equal(s.clock, before);
   }
-  assert.ok(gained < 90, `total bonus ${gained.toFixed(1)}s`);
+  assert.equal(ticks, 1200, 'ten seconds of 120 Hz ticks');
+  assert.equal(s.clock, 0);
+  near(s.elapsed, 10);
+  assert.ok(s.score > 0 && s.maxChain > 0, 'strikes still chain and score');
+  assert.equal(types(s).filter((t) => t === 'over').length, 1);
+});
+
+test('clockbreak: freezes the Loop dial, then lets it run on', () => {
+  const s = bare({ mode: 'loop' });
+  s.clock = 5;
+  for (let i = 0; i < 5; i++) strike(s, 'prism');
+  assert.equal(s.frozen, true);
+  s.stepPerched = () => {};
+  const both = (seconds) => run(s, seconds, () => s.tickClock(DT));
+  both(TUNING.surgeTime - 0.1);
+  assert.equal(s.clock, 5);
+  near(s.elapsed, TUNING.surgeTime - 0.1, 0.01);
+  both(1.1);
+  assert.equal(s.frozen, false);
+  near(s.clock, 4, 0.02);
+});
+
+test('clockbreak: doubles Blitz points but never stops its dial', () => {
+  const s = bare({ mode: 'blitz' });
+  for (let i = 0; i < 5; i++) strike(s, 'prism');
+  assert.ok(s.surge > 0);
+  assert.equal(s.frozen, false);
+  s.tickClock(1);
+  near(s.clock, 9);
+  assert.equal(strike(s, 'bell').points, 50 * 4 * 2);
+});
+
+test('heartbeat: one tick each at 3, 2 and 1, and none while frozen', () => {
+  const s = bare({ mode: 'loop' });
+  const beats = [];
+  for (let i = 0; i < 1200; i++) { s.tickClock(DT); beats.push(...s.drain().filter((e) => e.type === 'tick').map((e) => e.left)); }
+  assert.deepEqual(beats, [3, 2, 1]);
+  const f = bare({ mode: 'loop' });
+  f.clock = 3.001;
+  f.surge = 4;
+  f.tickClock(2);
+  assert.deepEqual(types(f), []);
+});
+
+test('epochs: every ten seconds lived rings once, even while refills keep the dial up', () => {
+  const s = bare({ mode: 'loop' });
+  const rings = [];
+  for (let i = 1; i <= 35 * 120; i++) {
+    if (i % 600 === 0) strike(s, 'arch');
+    s.tickClock(DT);
+    for (const e of s.drain()) if (e.type === 'epoch') rings.push([e.epoch, e.seconds, Math.round(i / 120)]);
+  }
+  assert.deepEqual(rings, [[2, 10, 10], [3, 20, 20], [4, 30, 30]]);
+  assert.equal(s.epoch, 4);
+  near(s.elapsed, 35, 1e-3);
+});
+
+test('echo: the chime records the last ten seconds of flight, lifted to the orb', () => {
+  const s = bare({ mode: 'loop' });
+  assert.equal(s.ghost, null);
+  const flown = [];
+  for (let i = 0; i < 1200; i++) {
+    const a = i / 100;
+    Object.assign(s.orb, { x: 360 + 200 * Math.sin(a), y: 800 - i });
+    flown.push([s.orb.x, s.orb.y]);
+    s.clock = 10;
+    s.tickClock(DT);
+  }
+  assert.equal(s.epoch, 2);
+  const { pts } = s.ghost;
+  assert.equal(pts.length / 2, 201);
+  const lift = s.orb.y - (START_Y - TUNING.orbRadius);
+  near(s.echoAt(5).x, flown[599][0], 3);
+  near(s.echoAt(5).y, flown[599][1] + lift, 3);
+  near(s.echoAt(0).y, s.orb.y);
+  assert.deepEqual(s.path.length, 2, 'a new recording has begun');
+});
+
+test('echo: crossing pays 120, on a cooldown, a few times per cycle', () => {
+  const s = bare({ mode: 'loop' });
+  s.tickClock(9.99);
+  s.clock = 10;
+  s.tickClock(0.02);
+  assert.equal(s.epoch, 2);
+  s.integrate = () => 0; // hover where the echo is
+  fly(s, s.ghost.pts[0], s.ghost.pts[1], 0, 0);
+  const paid = [];
+  let score = 0;
+  for (let i = 0; i < 9.5 * 120; i++) {
+    s.clock = 10;
+    s.tickClock(DT);
+    s.step(DT);
+    for (const e of s.drain()) if (e.type === 'echo') { paid.push(s.cycleTime); score += e.points; }
+  }
+  assert.equal(paid.length, TUNING.echo.perCycle);
+  assert.equal(score, 120 * paid.length);
+  assert.equal(s.echoes, paid.length);
+  assert.ok(paid[0] >= TUNING.echo.arm, 'not paid for simply standing at the start');
+  for (let i = 1; i < paid.length; i++) assert.ok(paid[i] - paid[i - 1] >= TUNING.echo.cooldown - 1e-6);
+
+  fly(s, 60, s.orb.y - 5000, 0, 0);
+  s.ghost.found = 0;
+  s.step(DT);
+  assert.ok(!types(s).includes('echo'), 'far away pays nothing');
 });
 
 test('world: one seed gives one world, and other seeds differ', () => {
@@ -271,12 +423,34 @@ test('world: pieces stay on stage, clear of terraces, and terraces stay in reach
   }
 });
 
+test('world: pieces that give time thin out with height', () => {
+  const share = (from, to) => {
+    let time = 0, all = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = new Sim({ seed });
+      s.cam = -20000;
+      s.generate();
+      for (const o of s.objects) {
+        const up = START_Y - o.y;
+        if (o.type === 'terrace' || o.type === 'wind' || up < from || up > to) continue;
+        all++;
+        if (TUNING.refill[o.type]) time++;
+      }
+    }
+    return time / all;
+  };
+  const low = share(0, 2400), high = share(14000, 20000);
+  assert.ok(low > 0.6 && high < 0.15, `${low.toFixed(2)} low down, ${high.toFixed(2)} high up`);
+});
+
 test('soak: a simple player climbs for minutes with sane, bounded state', () => {
-  for (const [mode, seed] of [['zen', 3], ['zen', 11], ['arcade', 5]]) {
+  for (const [mode, seed] of [['loop', 3], ['loop', 11], ['loop', 5]]) {
     const s = new Sim({ mode, seed });
     let cam = s.cam;
     for (let i = 0; i < 120 * 150 && !s.over; i++) {
+      if (i < 120 * 100) s.clock = 10; // hold the dial up, then let it run out
       s.tickClock(DT);
+      assert.ok(s.clock <= 10);
       if (s.state === 'perched' && i % 40 === 0) {
         const next = s.objects.filter((o) => o.type === 'terrace' && o.y < s.orb.y - 100).sort((a, b) => b.y - a.y)[0];
         const vy = Math.sqrt(2 * TUNING.gravity * (s.orb.y - next.y + 90));
@@ -297,7 +471,8 @@ test('soak: a simple player climbs for minutes with sane, bounded state', () => 
       s.drain();
     }
     assert.ok(START_Y - s.top > 6000, `${mode} climbed only ${START_Y - s.top}`);
-    if (mode === 'arcade') assert.equal(s.over, true);
+    assert.ok(s.epoch >= 11);
+    assert.equal(s.over, true);
   }
 });
 

@@ -5,12 +5,12 @@ import { Loop } from './engine/loop.js';
 import { AudioEngine } from './engine/audio.js';
 import { Fx } from './engine/fx.js';
 import { Store } from './engine/storage.js';
-import { SolsticeGame } from './game/solstice.js';
+import { TenSecondSun, roman } from './game/solstice.js';
 import { FONT, TUNING } from './game/theme.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
-const store = new Store('solstice-drift');
+const store = new Store('ten-second-sun-v1');
 const viewport = new Viewport({ canvas, stage: $('stage') });
 const audio = new AudioEngine({ store });
 const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -21,7 +21,7 @@ const loop = new Loop({
   step: (dt) => game.step(dt),
   frame: (alpha, real, scaled) => game.frame(alpha, real, scaled),
 });
-game = new SolsticeGame({ viewport, loop, audio, fx, store });
+game = new TenSecondSun({ viewport, loop, audio, fx, store });
 
 new PointerInput(canvas, viewport, {
   down: (s) => { audio.unlock(); game.pointerDown(s); },
@@ -56,25 +56,23 @@ game.onHud = (h) => {
   if (h.score - rolling < 1) rolling = h.score;
   const s = Math.floor(rolling);
   if (changed('score', s)) $('score').textContent = s.toLocaleString('en');
-  if (changed('long', s >= 1e6)) $('scoreBox').classList.toggle('long', s >= 1e6);
+  if (changed('long', s >= 1e5)) $('scoreBox').classList.toggle('long', s >= 1e5);
   if (changed('mult', h.multiplier)) {
     mult.textContent = `×${h.multiplier}`;
     mult.classList.toggle('hot', h.multiplier > 1);
     if (h.multiplier > 1) replay(mult, 'bump');
   }
-  if (h.mode === 'arcade') {
-    const c = Math.ceil(h.clock);
-    if (changed('clock', c)) {
-      $('clock').textContent = c;
-      const low = c <= 10;
-      meter.classList.toggle('low', low);
-      if (low) replay(meter, 'tick');
-      if (low && c > 0 && game.state === 'playing') audio.tension(c <= 3 ? 7 : 4);
-    }
-    const ring = Math.round((h.clock / TUNING.arcadeTime) * 400) / 4;
-    if (changed('ring', ring)) $('ring').style.strokeDashoffset = 100 - ring;
-  } else if (changed('clock', `${h.height} m`)) {
-    $('clock').textContent = `${h.height} m`;
+  // Rounded up, so the dial only reads 00.00 once it is truly spent.
+  const c = Math.ceil(h.clock * 100 - 1e-6);
+  if (changed('clock', c)) {
+    $('clock').textContent = (c / 100).toFixed(2).padStart(5, '0');
+    $('ring').style.strokeDashoffset = 100 - (c / (TUNING.clockMax * 100)) * 100;
+  }
+  if (changed('frozen', h.frozen)) meter.classList.toggle('frozen', h.frozen);
+  const beat = h.clock > 0 && h.clock <= 3 && !h.frozen ? Math.ceil(h.clock) : 0;
+  if (changed('beat', beat)) {
+    meter.classList.toggle('low', beat > 0);
+    if (beat) replay(meter, 'tick');
   }
   // Keep the last count on screen while the capsule fades out.
   if (changed('chainOn', h.chain > 0)) chainEl.classList.toggle('on', h.chain > 0);
@@ -87,13 +85,13 @@ game.onHud = (h) => {
 const sheets = { title: $('title'), paused: $('pause'), over: $('over') };
 
 function showBest() {
-  for (const [mode, id] of [['arcade', 'bestArcade'], ['zen', 'bestZen']]) {
+  for (const [mode, id] of [['loop', 'bestLoop'], ['blitz', 'bestBlitz']]) {
     const b = store.get(`best:${mode}`, 0);
     $(id).textContent = b ? `Best ${b.toLocaleString('en')}` : '';
   }
 }
 
-game.onState = (state, mode) => {
+game.onState = (state) => {
   for (const [name, el] of Object.entries(sheets)) {
     const on = name === state;
     el.classList.toggle('on', on);
@@ -102,21 +100,19 @@ game.onState = (state, mode) => {
   const playing = state === 'playing';
   hud.classList.toggle('on', playing);
   hud.inert = !playing;
-  meter.classList.toggle('zen', mode === 'zen');
-  if (mode === 'zen') meter.classList.remove('low', 'tick');
-  $('finish').hidden = mode !== 'zen';
   if (state === 'title') showBest();
   if (playing) canvas.focus({ preventScroll: true });
 };
 
 game.onOver = (r) => {
-  $('overTitle').textContent = r.mode === 'zen' ? 'Drift complete' : 'Run complete';
+  $('overTitle').textContent = r.mode === 'blitz' ? 'Ten seconds, spent' : 'The sun has set';
   $('finalScore').textContent = r.score.toLocaleString('en');
   const rec = $('record');
   rec.textContent = r.isBest ? 'New best' : `Best ${r.best.toLocaleString('en')}`;
   rec.classList.toggle('new', r.isBest);
+  $('statEpoch').textContent = roman(r.bestEpoch);
   $('statChain').textContent = r.maxChain;
-  $('statHeight').textContent = `${r.height} m`;
+  $('statTime').textContent = `${r.elapsed.toFixed(1)} s`;
   $('statRung').textContent = r.rung;
 };
 
@@ -129,12 +125,11 @@ function showMute() {
 }
 
 const actions = {
-  arcade: () => game.start('arcade'),
-  zen: () => game.start('zen'),
+  loop: () => game.start('loop'),
+  blitz: () => game.start('blitz'),
   pause: () => game.pause(),
   resume: () => game.resume(),
   restart: () => game.restart(),
-  finish: () => game.endRun(),
   home: () => game.toTitle(),
   mute: () => { audio.toggleMute(); showMute(); },
 };
@@ -161,7 +156,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' || e.code === 'Escape') return game.state === 'paused' ? game.resume() : game.pause();
   if (e.code === 'KeyR' && game.state !== 'title') return game.restart();
   if ((e.code === 'Space' || e.code === 'Enter') && !onButton) {
-    if (game.state === 'title') game.start('arcade');
+    if (game.state === 'title') game.start('loop');
     else if (game.state === 'over') game.restart();
     else if (game.state === 'paused') game.resume();
   }
@@ -181,7 +176,7 @@ for (const type of ['gesturestart', 'touchmove']) {
 }
 
 showMute();
-game.onState('title', 'arcade');
+game.onState('title');
 loop.start();
 
 // Test hook: open index.html#debug to reach the internals from a console.
